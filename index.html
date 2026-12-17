@@ -1,0 +1,3362 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ちいさい ひらがな かるた</title>
+
+  <!-- 教科書体非対応環境向けのフォールバックWebフォント（Klee One：硬筆・教科書調） -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Klee+One:wght@400;600&display=swap" rel="stylesheet" />
+
+  <style>
+    /* =====================================================================
+       基本設計トークン・カラーパレット（目に優しい和紙クリーム＆高コントラスト）
+       ===================================================================== */
+    :root {
+      --bg-paper: #FAF5EA;
+      --bg-dot: #E5DAC2;
+      --surface: #FFFFFF;
+      --surface-soft: #FFFBF2;
+      --tatami-a: #DCE3C9;
+      --tatami-b: #D2DAB9;
+      --tatami-border: #8B9A6C;
+      --ink: #292524;
+      --ink-muted: #57534E;
+      --line-soft: #E7E0D3;
+
+      /* ステップ・役割ごとのアクセントカラー */
+      --accent: #EA580C;
+      --accent-dark: #C2410C;
+      --accent-soft: #FFEDD5;
+
+      --trace-color: #0284C7;
+      --trace-dark: #0369A1;
+      --trace-soft: #E0F2FE;
+
+      --free-color: #D97706;
+      --free-dark: #B45309;
+      --free-soft: #FEF3C7;
+
+      --ok-color: #059669;
+      --ok-dark: #047857;
+      --ok-soft: #D1FAE5;
+
+      --retry-color: #E11D48;
+      --retry-soft: #FFE4E6;
+
+      /* 右マスの左下エリア（小さい文字の部屋）ハイライト */
+      --small-zone-bg: rgba(251, 146, 60, 0.13);
+
+      /* 端末内蔵の教科書体を最優先し、非対応環境ではKlee One等へフォールバック */
+      --font-kyokasho:
+        "UD Digi Kyokasho NP-R",
+        "UD Digi Kyokasho N-R",
+        "UD デジタル 教科書体 NP-R",
+        "UD デジタル 教科書体 N-R",
+        "YuKyokasho",
+        "YuKyokasho Yoko",
+        "游教科書体",
+        "HGS教科書体",
+        "HG教科書体",
+        "Klee One",
+        "Klee",
+        "BIZ UDPGothic",
+        "Hiragino Maru Gothic ProN",
+        "Noto Sans JP",
+        sans-serif;
+
+      --shadow-card: 0 6px 18px rgba(87, 70, 40, 0.10);
+      --radius-lg: clamp(14px, 2vmin, 24px);
+      --radius-md: clamp(10px, 1.5vmin, 16px);
+      --radius-pill: 999px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* 完全1画面レイアウト（縦横スクロール一切なし） */
+    html, body {
+      width: 100vw;
+      height: 100dvh;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: var(--bg-paper);
+      background-image: radial-gradient(var(--bg-dot) 1.4px, transparent 1.4px);
+      background-size: 26px 26px;
+      color: var(--ink);
+      font-family: var(--font-kyokasho);
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: manipulation;
+    }
+
+    button {
+      font-family: inherit;
+      color: inherit;
+      border: none;
+      cursor: pointer;
+      touch-action: manipulation;
+      background: transparent;
+    }
+
+    button:focus-visible {
+      outline: 3px solid var(--trace-color);
+      outline-offset: 2px;
+    }
+
+    /* =====================================================================
+       アプリ全体コンテナ & 画面切替
+       ===================================================================== */
+    .app-shell {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+      gap: clamp(6px, 1.1vh, 12px);
+    }
+
+    .screen {
+      display: none;
+      width: 100%;
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+      flex-direction: column;
+    }
+
+    .screen.is-active {
+      display: flex;
+      animation: fadeSlideIn 0.25s ease-out;
+    }
+
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* =====================================================================
+       立体ゲーム風ボタン（押しやすく誤操作しにくい大きめ設計）
+       ===================================================================== */
+    .btn-3d {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4em;
+      font-weight: 600;
+      border-radius: var(--radius-pill);
+      padding: clamp(8px, 1.3vh, 13px) clamp(14px, 2.2vw, 24px);
+      font-size: clamp(0.95rem, 2.1vmin, 1.25rem);
+      line-height: 1.1;
+      transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.15s ease;
+      white-space: nowrap;
+      min-height: clamp(40px, 6.2vh, 56px);
+    }
+
+    .btn-3d:active:not(:disabled) {
+      transform: translateY(3px);
+    }
+
+    .btn-3d:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: linear-gradient(180deg, #FB923C 0%, #EA580C 100%);
+      color: #FFFFFF;
+      box-shadow: 0 5px 0 var(--accent-dark), 0 8px 16px rgba(234, 88, 12, 0.25);
+      border: 2px solid #FDBA74;
+    }
+    .btn-primary:active:not(:disabled) {
+      box-shadow: 0 2px 0 var(--accent-dark), 0 3px 8px rgba(234, 88, 12, 0.2);
+    }
+
+    .btn-sky {
+      background: linear-gradient(180deg, #38BDF8 0%, #0284C7 100%);
+      color: #FFFFFF;
+      box-shadow: 0 4px 0 var(--trace-dark), 0 6px 12px rgba(2, 132, 199, 0.2);
+      border: 2px solid #7DD3FC;
+    }
+    .btn-sky:active:not(:disabled) {
+      box-shadow: 0 1px 0 var(--trace-dark);
+    }
+
+    .btn-ok {
+      background: linear-gradient(180deg, #34D399 0%, #059669 100%);
+      color: #FFFFFF;
+      box-shadow: 0 5px 0 var(--ok-dark), 0 8px 16px rgba(5, 150, 105, 0.22);
+      border: 2px solid #6EE7B7;
+    }
+    .btn-ok:active:not(:disabled) {
+      box-shadow: 0 2px 0 var(--ok-dark);
+    }
+
+    .btn-soft {
+      background: #FFFFFF;
+      color: var(--ink);
+      border: 2px solid #D6CFC2;
+      box-shadow: 0 4px 0 #D6CFC2;
+    }
+    .btn-soft:active:not(:disabled) {
+      box-shadow: 0 1px 0 #D6CFC2;
+    }
+
+    .btn-warn {
+      background: #FFF1F2;
+      color: #BE123C;
+      border: 2px solid #FDA4AF;
+      box-shadow: 0 4px 0 #FDA4AF;
+    }
+    .btn-warn:active:not(:disabled) {
+      box-shadow: 0 1px 0 #FDA4AF;
+    }
+
+    .btn-ghost-sm {
+      background: rgba(255, 255, 255, 0.92);
+      border: 2px solid #DDD4C4;
+      box-shadow: 0 3px 0 #DDD4C4;
+      border-radius: var(--radius-pill);
+      padding: clamp(5px, 0.9vh, 8px) clamp(10px, 1.4vw, 15px);
+      font-size: clamp(0.82rem, 1.75vmin, 1rem);
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35em;
+      white-space: nowrap;
+      min-height: 36px;
+      transition: transform 0.08s ease, box-shadow 0.08s ease;
+    }
+    .btn-ghost-sm:active {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 #DDD4C4;
+    }
+
+    /* =====================================================================
+       共通トップヘッダー（プレイ中のみ表示）
+       ===================================================================== */
+    .top-header {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: clamp(6px, 1.2vw, 14px);
+      background: rgba(255, 255, 255, 0.94);
+      border: 2px solid var(--line-soft);
+      border-radius: var(--radius-md);
+      padding: clamp(5px, 0.8vh, 8px) clamp(8px, 1.4vw, 16px);
+      box-shadow: 0 3px 10px rgba(87, 70, 40, 0.06);
+      flex: 0 0 auto;
+    }
+
+    .top-header.is-visible {
+      display: flex;
+    }
+
+    .header-left, .header-right {
+      display: flex;
+      align-items: center;
+      gap: clamp(6px, 1vw, 10px);
+      flex-shrink: 0;
+    }
+
+    .q-counter {
+      background: var(--accent-soft);
+      color: var(--accent-dark);
+      border: 2px solid #FDBA74;
+      border-radius: var(--radius-pill);
+      padding: 3px 12px;
+      font-weight: 600;
+      font-size: clamp(0.85rem, 1.85vmin, 1.08rem);
+      white-space: nowrap;
+    }
+
+    .progress-dots {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .p-dot {
+      width: clamp(8px, 1.2vmin, 12px);
+      height: clamp(8px, 1.2vmin, 12px);
+      border-radius: 50%;
+      background: #E7E0D3;
+      transition: background 0.2s, transform 0.2s;
+    }
+    .p-dot.done { background: var(--ok-color); }
+    .p-dot.current { background: var(--accent); transform: scale(1.28); }
+
+    /* 5ステップ進捗バー */
+    .step-strip {
+      display: flex;
+      align-items: center;
+      gap: clamp(3px, 0.5vw, 6px);
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    .step-pill {
+      font-size: clamp(0.68rem, 1.45vmin, 0.9rem);
+      font-weight: 600;
+      padding: clamp(3px, 0.5vh, 5px) clamp(6px, 0.9vw, 11px);
+      border-radius: var(--radius-pill);
+      background: #F5F0E6;
+      color: #8A8175;
+      border: 1.5px solid #E5DCCB;
+      white-space: nowrap;
+      transition: all 0.2s ease;
+    }
+
+    .step-pill.is-done {
+      background: var(--ok-soft);
+      color: var(--ok-dark);
+      border-color: #6EE7B7;
+    }
+
+    .step-pill.is-active {
+      background: var(--accent);
+      color: #FFFFFF;
+      border-color: var(--accent-dark);
+      box-shadow: 0 2px 6px rgba(234, 88, 12, 0.28);
+    }
+
+    .step-pill.is-active.mode-trace {
+      background: var(--trace-color);
+      border-color: var(--trace-dark);
+    }
+    .step-pill.is-active.mode-free {
+      background: var(--free-color);
+      border-color: var(--free-dark);
+    }
+    .step-pill.is-active.mode-compare {
+      background: var(--ok-color);
+      border-color: var(--ok-dark);
+    }
+
+    @media (max-width: 900px) {
+      .progress-dots { display: none; }
+    }
+    @media (max-width: 720px) {
+      .step-strip { display: none; }
+    }
+
+    /* =====================================================================
+       スタート画面（タイトル・コース・せってい）
+       ===================================================================== */
+    .start-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: clamp(8px, 1.4vh, 16px);
+      padding: clamp(6px, 1.4vh, 18px) clamp(8px, 2vw, 24px);
+    }
+
+    .hero-card {
+      width: 100%;
+      max-width: 1060px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 3px solid #EADFCB;
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      padding: clamp(10px, 2vh, 22px) clamp(14px, 2.5vw, 30px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: clamp(8px, 1.4vh, 16px);
+      flex: 1 1 auto;
+      min-height: 0;
+      justify-content: space-evenly;
+    }
+
+    .hero-title-row {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: clamp(4px, 0.8vh, 8px);
+      text-align: center;
+    }
+
+    .floating-kana {
+      display: flex;
+      gap: clamp(8px, 1.5vw, 14px);
+      margin-bottom: 2px;
+    }
+
+    .kana-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: clamp(32px, 5vmin, 48px);
+      height: clamp(32px, 5vmin, 48px);
+      border-radius: 12px;
+      font-size: clamp(1.15rem, 2.7vmin, 1.75rem);
+      font-weight: 600;
+      box-shadow: 0 3px 0 rgba(0,0,0,0.08);
+      border: 2px solid;
+      background: #fff;
+    }
+    .kb-1 { color: #EA580C; border-color: #FDBA74; transform: rotate(-6deg); }
+    .kb-2 { color: #0284C7; border-color: #7DD3FC; transform: rotate(4deg); }
+    .kb-3 { color: #059669; border-color: #6EE7B7; transform: rotate(-3deg); }
+    .kb-4 { color: #D97706; border-color: #FCD34D; transform: rotate(6deg); }
+
+    .app-title {
+      margin: 0;
+      font-size: clamp(1.6rem, 4.8vmin, 3rem);
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: #292524;
+      line-height: 1.15;
+    }
+
+    .app-subtitle {
+      margin: 0;
+      font-size: clamp(0.85rem, 1.95vmin, 1.15rem);
+      color: var(--ink-muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.5em;
+    }
+
+    .mini-flow-tag {
+      background: #F5F0E6;
+      border: 1.5px solid #E5DAC2;
+      border-radius: var(--radius-pill);
+      padding: 2px 10px;
+      font-weight: 600;
+    }
+
+    /* コース選択グリッド */
+    .start-section {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: clamp(5px, 0.9vh, 8px);
+    }
+
+    .section-label {
+      font-size: clamp(0.8rem, 1.7vmin, 0.98rem);
+      font-weight: 600;
+      color: #78716C;
+      text-align: center;
+      margin: 0;
+    }
+
+    .course-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: clamp(6px, 1vw, 10px);
+      width: 100%;
+    }
+
+    @media (max-width: 680px) {
+      .course-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    .course-btn {
+      background: var(--surface-soft);
+      border: 2.5px solid #DDD4C4;
+      box-shadow: 0 3px 0 #DDD4C4;
+      border-radius: var(--radius-md);
+      padding: clamp(7px, 1.2vh, 12px) clamp(6px, 1vw, 10px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      transition: all 0.12s ease;
+      min-height: clamp(48px, 7.6vh, 68px);
+    }
+
+    .course-btn .c-main {
+      font-size: clamp(0.76rem, 1.75vmin, 1.08rem);
+      font-weight: 600;
+      line-height: 1.2;
+      text-align: center;
+    }
+
+    .course-btn .c-sub {
+      font-size: clamp(0.68rem, 1.35vmin, 0.82rem);
+      color: #78716C;
+      line-height: 1.1;
+    }
+
+    .course-btn.is-selected {
+      background: #FFF7ED;
+      border-color: var(--accent);
+      box-shadow: 0 3px 0 var(--accent-dark);
+      color: var(--accent-dark);
+      transform: translateY(-1px);
+    }
+
+    .course-btn.is-selected .c-sub {
+      color: #C2410C;
+    }
+
+    /* せんせいの せっていバー */
+    .settings-bar {
+      width: 100%;
+      background: #F6F1E7;
+      border: 2px solid #E6DCC9;
+      border-radius: var(--radius-md);
+      padding: clamp(6px, 1vh, 10px) clamp(8px, 1.4vw, 14px);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(6px, 1.2vw, 14px);
+    }
+
+    .setting-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: nowrap;
+    }
+
+    .setting-name {
+      font-size: clamp(0.72rem, 1.45vmin, 0.86rem);
+      font-weight: 600;
+      color: #78716C;
+      margin-right: 2px;
+      white-space: nowrap;
+    }
+
+    .pill-toggle {
+      font-size: clamp(0.72rem, 1.45vmin, 0.88rem);
+      font-weight: 600;
+      padding: clamp(4px, 0.6vh, 6px) clamp(8px, 1vw, 12px);
+      border-radius: var(--radius-pill);
+      background: #FFFFFF;
+      border: 1.5px solid #D6CFC2;
+      color: #57534E;
+      white-space: nowrap;
+      transition: all 0.12s ease;
+      min-height: 32px;
+    }
+
+    .pill-toggle.is-active {
+      background: var(--trace-color);
+      color: #FFFFFF;
+      border-color: var(--trace-dark);
+    }
+
+    .start-cta-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .btn-start {
+      font-size: clamp(1.2rem, 3vmin, 1.65rem);
+      padding: clamp(10px, 1.8vh, 16px) clamp(32px, 5vw, 56px);
+      min-height: clamp(50px, 8vh, 68px);
+    }
+
+    .voice-warning {
+      display: none;
+      font-size: clamp(0.75rem, 1.55vmin, 0.9rem);
+      background: #FFF7ED;
+      color: #9A3412;
+      border: 1.5px solid #FDBA74;
+      border-radius: var(--radius-pill);
+      padding: 4px 12px;
+    }
+    .voice-warning.is-visible {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* =====================================================================
+       ステップ1・2：カルタ選択画面（常に10枚表示・畳風ボード）
+       ===================================================================== */
+    .karuta-screen {
+      gap: clamp(6px, 1.1vh, 12px);
+    }
+
+    .listen-bar {
+      background: rgba(255, 255, 255, 0.95);
+      border: 2px solid var(--line-soft);
+      border-radius: var(--radius-md);
+      padding: clamp(6px, 1.1vh, 12px) clamp(10px, 1.8vw, 20px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: clamp(8px, 1.4vw, 16px);
+      flex: 0 0 auto;
+      box-shadow: 0 3px 10px rgba(87, 70, 40, 0.05);
+    }
+
+    .listen-left {
+      display: flex;
+      align-items: center;
+      gap: clamp(8px, 1.2vw, 14px);
+      min-width: 0;
+    }
+
+    .btn-listen.is-speaking {
+      animation: speakPulse 0.8s ease-in-out infinite alternate;
+    }
+
+    @keyframes speakPulse {
+      from { transform: scale(1); filter: brightness(1); }
+      to   { transform: scale(1.05); filter: brightness(1.08); }
+    }
+
+    .listen-message {
+      font-size: clamp(0.92rem, 2.2vmin, 1.32rem);
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .listen-right {
+      display: flex;
+      align-items: center;
+      gap: clamp(6px, 1vw, 10px);
+      flex-shrink: 0;
+    }
+
+    .hint-chip {
+      display: none;
+      background: #FEF3C7;
+      border: 2px solid #FCD34D;
+      color: #92400E;
+      border-radius: var(--radius-pill);
+      padding: 4px 12px;
+      font-size: clamp(0.82rem, 1.8vmin, 1.05rem);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .hint-chip.is-visible { display: inline-flex; align-items: center; gap: 5px; }
+
+    /* 畳風カルタ盤面（横5×縦2で10枚を常時表示） */
+    .tatami-board {
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      width: 100%;
+      background:
+        repeating-linear-gradient(
+          0deg,
+          var(--tatami-a) 0px,
+          var(--tatami-a) 5px,
+          var(--tatami-b) 5px,
+          var(--tatami-b) 8px
+        );
+      border: clamp(5px, 0.9vmin, 10px) solid var(--tatami-border);
+      border-radius: var(--radius-lg);
+      box-shadow: inset 0 4px 14px rgba(55, 70, 35, 0.16), var(--shadow-card);
+      padding: clamp(8px, 1.8vmin, 20px);
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: clamp(8px, 1.6vmin, 18px);
+      position: relative;
+      overflow: hidden;
+    }
+
+    @media (orientation: portrait) and (max-width: 680px) {
+      .tatami-board {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: repeat(5, minmax(0, 1fr));
+      }
+      .listen-message { display: none; }
+    }
+
+    /* 1枚のカルタ札 */
+    .karuta-card {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      background: #FFFDF8;
+      border-radius: clamp(10px, 1.8vmin, 18px);
+      border: clamp(3px, 0.6vmin, 6px) solid #2E6F40;
+      box-shadow:
+        0 6px 0 rgba(35, 65, 38, 0.25),
+        0 10px 18px rgba(45, 55, 30, 0.18),
+        inset 0 0 0 2px #F0E7D5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.2s ease, filter 0.2s ease;
+      overflow: hidden;
+      padding: 4px;
+    }
+
+    .karuta-card:hover:not(:disabled):not(.is-taken) {
+      transform: translateY(-3px) scale(1.015);
+      box-shadow:
+        0 9px 0 rgba(35, 65, 38, 0.22),
+        0 14px 22px rgba(45, 55, 30, 0.22),
+        inset 0 0 0 2px #F0E7D5;
+    }
+
+    .karuta-card:active:not(:disabled):not(.is-taken) {
+      transform: translateY(3px) scale(0.98);
+      box-shadow:
+        0 2px 0 rgba(35, 65, 38, 0.25),
+        0 4px 8px rgba(45, 55, 30, 0.15);
+    }
+
+    /* 札ごとの縁取りアクセント（見やすく伝統的な和色・答えのネタバレにならないよう行に紐付けない） */
+    .karuta-card[data-frame="0"] { border-color: #2E6F40; }
+    .karuta-card[data-frame="1"] { border-color: #35637A; }
+    .karuta-card[data-frame="2"] { border-color: #9A4A3A; }
+    .karuta-card[data-frame="3"] { border-color: #7A5C38; }
+
+    .card-glyph {
+      font-family: var(--font-kyokasho);
+      font-size: clamp(2.1rem, min(7vw, 10vh), 5.2rem);
+      font-weight: 600;
+      color: #1C1917;
+      letter-spacing: -0.04em;
+      line-height: 1;
+      display: inline-flex;
+      align-items: flex-end;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    /* 「すみ」マーク（取得後も盤面に10枚残すモード） */
+    .karuta-card.is-taken {
+      opacity: 0.56;
+      filter: grayscale(0.35);
+      cursor: default;
+      box-shadow: 0 2px 0 rgba(35, 65, 38, 0.16);
+      transform: scale(0.97);
+    }
+
+    .taken-stamp {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%) rotate(-14deg);
+      border: clamp(3px, 0.5vmin, 4px) solid #DC2626;
+      color: #DC2626;
+      background: rgba(255, 255, 255, 0.88);
+      border-radius: 50%;
+      width: clamp(50px, 9vmin, 82px);
+      height: clamp(50px, 9vmin, 82px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(0.95rem, 2.3vmin, 1.5rem);
+      font-weight: 600;
+      pointer-events: none;
+      box-shadow: 0 2px 6px rgba(220, 38, 38, 0.15);
+    }
+
+    /* なんどでもモードのクリア星バッジ */
+    .star-count-badge {
+      position: absolute;
+      top: 6px;
+      right: 7px;
+      background: #FEF3C7;
+      border: 2px solid #F59E0B;
+      color: #B45309;
+      border-radius: var(--radius-pill);
+      padding: 1px 7px;
+      font-size: clamp(0.7rem, 1.45vmin, 0.9rem);
+      font-weight: 600;
+      pointer-events: none;
+    }
+
+    /* フィードバックアニメーション */
+    .karuta-card.is-wrong {
+      animation: gentleShake 0.42s ease;
+      background: #FFF1F2;
+    }
+
+    .karuta-card.is-correct {
+      animation: correctPop 0.55s ease;
+      background: #ECFDF5;
+      border-color: var(--ok-color) !important;
+      box-shadow: 0 0 0 5px rgba(16, 185, 129, 0.4), 0 8px 20px rgba(5, 150, 105, 0.3);
+      z-index: 3;
+    }
+
+    .karuta-card.is-flip-in {
+      animation: cardFlipIn 0.42s ease;
+    }
+
+    .karuta-card.is-hint-glow {
+      box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.65), 0 8px 20px rgba(245, 158, 11, 0.35);
+      border-color: #D97706 !important;
+    }
+
+    @keyframes gentleShake {
+      0%, 100% { transform: translateX(0); }
+      22% { transform: translateX(-7px) rotate(-2deg); }
+      48% { transform: translateX(7px) rotate(2deg); }
+      74% { transform: translateX(-4px) rotate(-1deg); }
+    }
+
+    @keyframes correctPop {
+      0%   { transform: scale(1); }
+      35%  { transform: scale(1.09) rotate(-2deg); }
+      65%  { transform: scale(1.03) rotate(1deg); }
+      100% { transform: scale(1.04); }
+    }
+
+    @keyframes cardFlipIn {
+      0%   { transform: scaleX(0.1) scaleY(0.9); opacity: 0.3; }
+      60%  { transform: scaleX(1.05) scaleY(1.02); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    /* 正解時のポップオーバー（次のなぞり練習への導入） */
+    .correct-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(41, 37, 36, 0.42);
+      backdrop-filter: blur(2px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+      padding: 16px;
+    }
+
+    .correct-overlay.is-visible {
+      display: flex;
+      animation: fadeSlideIn 0.22s ease-out;
+    }
+
+    .correct-dialog {
+      background: #FFFFFF;
+      border: 4px solid var(--ok-color);
+      border-radius: clamp(20px, 3vmin, 30px);
+      padding: clamp(16px, 3vh, 28px) clamp(22px, 4vw, 44px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: clamp(8px, 1.4vh, 14px);
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.25);
+      max-width: 92%;
+      text-align: center;
+    }
+
+    .correct-badge {
+      background: var(--ok-soft);
+      color: var(--ok-dark);
+      border: 2px solid #6EE7B7;
+      border-radius: var(--radius-pill);
+      padding: 4px 18px;
+      font-size: clamp(1.05rem, 2.7vmin, 1.5rem);
+      font-weight: 600;
+    }
+
+    .correct-showcase {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(14px, 3vw, 28px);
+    }
+
+    .correct-big-char {
+      font-size: clamp(3.2rem, 11vmin, 6rem);
+      font-weight: 600;
+      color: #1C1917;
+      background: #FFFBF2;
+      border: 3px solid #E5DAC2;
+      border-radius: 18px;
+      padding: 6px 20px;
+      line-height: 1.05;
+    }
+
+    .correct-word-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .correct-emoji {
+      font-size: clamp(2.4rem, 7vmin, 4rem);
+      line-height: 1.05;
+    }
+
+    .correct-word {
+      font-size: clamp(1.1rem, 2.6vmin, 1.55rem);
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    /* =====================================================================
+       ステップ3・4：なぞり練習 ＆ なぞりなし練習画面
+       ===================================================================== */
+    .writing-screen {
+      gap: clamp(6px, 1vh, 10px);
+    }
+
+    .writing-banner {
+      background: rgba(255, 255, 255, 0.96);
+      border: 2px solid var(--line-soft);
+      border-radius: var(--radius-md);
+      padding: clamp(5px, 0.9vh, 10px) clamp(10px, 1.8vw, 18px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: clamp(8px, 1.5vw, 16px);
+      flex: 0 0 auto;
+      box-shadow: 0 3px 10px rgba(87, 70, 40, 0.05);
+    }
+
+    .writing-banner-left {
+      display: flex;
+      align-items: center;
+      gap: clamp(8px, 1.2vw, 14px);
+      min-width: 0;
+    }
+
+    .phase-badge {
+      padding: clamp(4px, 0.7vh, 7px) clamp(12px, 1.8vw, 18px);
+      border-radius: var(--radius-pill);
+      font-size: clamp(0.88rem, 2vmin, 1.18rem);
+      font-weight: 600;
+      color: #FFFFFF;
+      white-space: nowrap;
+    }
+    .phase-badge.is-trace { background: var(--trace-color); }
+    .phase-badge.is-free  { background: var(--free-color); }
+
+    .writing-instruction {
+      font-size: clamp(0.86rem, 1.95vmin, 1.18rem);
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .writing-banner-right {
+      display: flex;
+      align-items: center;
+      gap: clamp(8px, 1.2vw, 12px);
+      flex-shrink: 0;
+    }
+
+    .word-mini-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #F5F0E6;
+      border: 1.5px solid #E5DAC2;
+      border-radius: var(--radius-pill);
+      padding: 3px 10px;
+      font-size: clamp(0.82rem, 1.75vmin, 1rem);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    /* なぞりなし練習時の「枠外の小さなお手本参照ボックス」 */
+    .side-ref-wrap {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      background: #FFFBF2;
+      border: 2px solid #FCD34D;
+      border-radius: 12px;
+      padding: 3px 8px;
+    }
+    .side-ref-wrap.is-visible { display: inline-flex; }
+
+    .side-ref-label {
+      font-size: clamp(0.7rem, 1.35vmin, 0.85rem);
+      font-weight: 600;
+      color: #B45309;
+      white-space: nowrap;
+    }
+
+    .side-ref-canvas {
+      display: block;
+      width: clamp(68px, 10vmin, 96px);
+      height: clamp(34px, 5vmin, 48px);
+      border-radius: 6px;
+    }
+
+    /* 中央の2マス書き込みステージ */
+    .writing-stage-area {
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(4px, 0.8vh, 8px);
+      padding: clamp(2px, 0.5vh, 6px) clamp(4px, 1vw, 12px);
+      position: relative;
+    }
+
+    .board-container-outer {
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    /* レイヤー構造：下にマス目・点線・お手本Canvas、上に手書き専用Canvas */
+    .board-frame {
+      position: relative;
+      border-radius: clamp(10px, 1.8vmin, 18px);
+      box-shadow: 0 10px 26px rgba(87, 70, 40, 0.14);
+      overflow: hidden;
+      background: #FFFFFF;
+      touch-action: none;
+    }
+
+    .board-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #inkCanvas {
+      touch-action: none;
+      cursor: crosshair;
+      z-index: 2;
+    }
+
+    #guideCanvas {
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    /* 2マス直下の分かりやすいガイドラベル */
+    .cell-labels-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      flex: 0 0 auto;
+      text-align: center;
+      font-size: clamp(0.75rem, 1.65vmin, 0.96rem);
+      font-weight: 600;
+      color: var(--ink-muted);
+      gap: 4px;
+    }
+
+    .cell-label-small {
+      color: #C2410C;
+    }
+
+    /* 描画エリア外の操作ボタン行（下部中央） */
+    .writing-controls {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: clamp(8px, 1.5vw, 18px);
+      background: rgba(255, 255, 255, 0.95);
+      border: 2px solid var(--line-soft);
+      border-radius: var(--radius-md);
+      padding: clamp(6px, 1vh, 10px) clamp(10px, 1.8vw, 20px);
+      box-shadow: 0 3px 10px rgba(87, 70, 40, 0.05);
+      flex-wrap: nowrap;
+    }
+
+    .controls-left, .controls-center, .controls-right {
+      display: flex;
+      align-items: center;
+      gap: clamp(6px, 1.1vw, 12px);
+    }
+
+    .pen-colors {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #F5F0E6;
+      padding: 4px 8px;
+      border-radius: var(--radius-pill);
+      border: 1.5px solid #E5DAC2;
+    }
+
+    .pen-dot {
+      width: clamp(24px, 3.6vmin, 32px);
+      height: clamp(24px, 3.6vmin, 32px);
+      border-radius: 50%;
+      border: 3px solid transparent;
+      box-shadow: inset 0 0 0 2px rgba(255,255,255,0.65), 0 2px 4px rgba(0,0,0,0.18);
+      transition: transform 0.12s ease;
+    }
+    .pen-dot.is-selected {
+      transform: scale(1.18);
+      border-color: #292524;
+    }
+
+    .attempt-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: clamp(0.8rem, 1.7vmin, 0.95rem);
+      font-weight: 600;
+      color: #57534E;
+      white-space: nowrap;
+    }
+
+    .a-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #E5DAC2;
+      border: 1.5px solid #C8BEA8;
+    }
+    .a-dot.done { background: var(--ok-color); border-color: var(--ok-dark); }
+    .a-dot.active-trace { background: var(--trace-color); border-color: var(--trace-dark); transform: scale(1.2); }
+    .a-dot.active-free { background: var(--free-color); border-color: var(--free-dark); transform: scale(1.2); }
+
+    @media (max-width: 720px) {
+      .pen-colors { display: none; }
+      .writing-instruction { display: none; }
+      .attempt-dots span { display: none; }
+    }
+
+    /* =====================================================================
+       ステップ5：見比べ画面（なぞり2回＋なぞりなし2回＋お手本比較）
+       ===================================================================== */
+    .compare-screen {
+      gap: clamp(6px, 1vh, 10px);
+    }
+
+    .compare-header {
+      background: rgba(255, 255, 255, 0.96);
+      border: 2px solid var(--line-soft);
+      border-radius: var(--radius-md);
+      padding: clamp(6px, 1vh, 10px) clamp(12px, 1.8vw, 20px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: clamp(8px, 1.5vw, 16px);
+      flex: 0 0 auto;
+    }
+
+    .compare-title-group {
+      display: flex;
+      align-items: center;
+      gap: clamp(8px, 1.2vw, 14px);
+      min-width: 0;
+    }
+
+    .compare-title {
+      font-size: clamp(1rem, 2.3vmin, 1.38rem);
+      font-weight: 600;
+      color: var(--ok-dark);
+      margin: 0;
+      white-space: nowrap;
+    }
+
+    .compare-ref-inline {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #FFFBF2;
+      border: 2px solid #E5DAC2;
+      border-radius: 12px;
+      padding: 3px 10px;
+      flex-shrink: 0;
+    }
+
+    .compare-ref-canvas {
+      display: block;
+      width: clamp(78px, 12vmin, 120px);
+      height: clamp(39px, 6vmin, 60px);
+      border-radius: 6px;
+    }
+
+    .compare-grid {
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: clamp(8px, 1.4vmin, 14px);
+      padding: 2px;
+    }
+
+    .compare-card {
+      background: #FFFFFF;
+      border-radius: var(--radius-md);
+      border: 3px solid #D6CFC2;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      padding: clamp(6px, 1vh, 10px) clamp(8px, 1.2vw, 14px);
+      gap: clamp(4px, 0.7vh, 6px);
+      min-height: 0;
+      min-width: 0;
+    }
+    .compare-card.is-trace { border-color: #7DD3FC; }
+    .compare-card.is-free  { border-color: #FCD34D; }
+
+    .compare-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex: 0 0 auto;
+    }
+
+    .compare-tag {
+      font-size: clamp(0.76rem, 1.65vmin, 0.96rem);
+      font-weight: 600;
+      padding: 2px 10px;
+      border-radius: var(--radius-pill);
+      white-space: nowrap;
+    }
+    .is-trace .compare-tag { background: var(--trace-soft); color: var(--trace-dark); }
+    .is-free  .compare-tag { background: var(--free-soft); color: var(--free-dark); }
+
+    .compare-canvas-slot {
+      flex: 1 1 auto;
+      min-height: 0;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .compare-canvas {
+      display: block;
+      border-radius: 8px;
+      box-shadow: 0 3px 10px rgba(0,0,0,0.08);
+    }
+
+    .compare-footer {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: clamp(8px, 1.5vw, 18px);
+      background: rgba(255, 255, 255, 0.96);
+      border: 2px solid var(--line-soft);
+      border-radius: var(--radius-md);
+      padding: clamp(6px, 1vh, 10px) clamp(12px, 1.8vw, 20px);
+    }
+
+    .self-check-group {
+      display: flex;
+      align-items: center;
+      gap: clamp(6px, 0.9vw, 10px);
+      flex-wrap: nowrap;
+      overflow: hidden;
+    }
+
+    .self-check-label {
+      font-size: clamp(0.78rem, 1.6vmin, 0.95rem);
+      font-weight: 600;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    .stamp-btn {
+      font-size: clamp(0.76rem, 1.6vmin, 0.95rem);
+      font-weight: 600;
+      padding: clamp(5px, 0.8vh, 8px) clamp(10px, 1.3vw, 14px);
+      border-radius: var(--radius-pill);
+      background: #F5F0E6;
+      border: 2px solid #DDD4C4;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+    .stamp-btn.is-picked {
+      background: #FEF3C7;
+      border-color: #F59E0B;
+      color: #92400E;
+      transform: scale(1.05);
+    }
+
+    @media (max-width: 720px) {
+      .self-check-label { display: none; }
+    }
+
+    /* =====================================================================
+       完了画面（10問クリア・はなまる）
+       ===================================================================== */
+    .complete-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      padding: clamp(6px, 1.4vh, 16px);
+    }
+
+    #confettiCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .complete-card {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      max-width: 880px;
+      max-height: 100%;
+      background: rgba(255, 255, 255, 0.97);
+      border: 4px solid #FCD34D;
+      border-radius: clamp(20px, 3vmin, 30px);
+      box-shadow: 0 18px 42px rgba(120, 95, 40, 0.18);
+      padding: clamp(14px, 2.6vh, 28px) clamp(18px, 3vw, 36px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-evenly;
+      gap: clamp(10px, 1.8vh, 18px);
+      text-align: center;
+    }
+
+    .hanamaru-svg {
+      width: clamp(72px, 13vmin, 118px);
+      height: clamp(72px, 13vmin, 118px);
+      animation: gentleFloat 2.4s ease-in-out infinite;
+    }
+
+    @keyframes gentleFloat {
+      0%, 100% { transform: translateY(0) rotate(-3deg); }
+      50%      { transform: translateY(-6px) rotate(3deg); }
+    }
+
+    .complete-title {
+      margin: 0;
+      font-size: clamp(1.45rem, 4vmin, 2.5rem);
+      font-weight: 600;
+      color: var(--accent-dark);
+    }
+
+    .complete-sub {
+      margin: 0;
+      font-size: clamp(0.92rem, 2vmin, 1.2rem);
+      color: var(--ink-muted);
+      font-weight: 600;
+    }
+
+    .summary-chips {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: clamp(6px, 1.2vmin, 12px);
+      width: 100%;
+      max-width: 680px;
+    }
+
+    @media (max-width: 520px) {
+      .summary-chips { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .summary-chip {
+      background: #FFFBF2;
+      border: 2px solid #FDBA74;
+      border-radius: 14px;
+      padding: clamp(6px, 1.2vh, 10px) 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      font-size: clamp(1.1rem, 2.8vmin, 1.65rem);
+      font-weight: 600;
+      box-shadow: 0 3px 0 #FDBA74;
+      transition: transform 0.1s ease;
+    }
+    .summary-chip:active {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 #FDBA74;
+    }
+    .summary-chip small {
+      font-size: clamp(0.65rem, 1.2vmin, 0.78rem);
+      color: var(--ok-dark);
+    }
+
+    .complete-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(10px, 2vw, 18px);
+      flex-wrap: wrap;
+    }
+
+    /* =====================================================================
+       トースト通知・カスタム確認モーダル（alert / confirm 完全不使用）
+       ===================================================================== */
+    .toast {
+      position: fixed;
+      bottom: clamp(18px, 3.5vh, 32px);
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: #292524;
+      color: #FFFFFF;
+      padding: clamp(8px, 1.3vh, 12px) clamp(16px, 2.5vw, 26px);
+      border-radius: var(--radius-pill);
+      font-size: clamp(0.9rem, 2vmin, 1.15rem);
+      font-weight: 600;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+      z-index: 100;
+      max-width: 90vw;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+    .toast.tone-retry { background: #BE123C; }
+    .toast.tone-info  { background: #0369A1; }
+    .toast.tone-ok    { background: #047857; }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(41, 37, 36, 0.45);
+      backdrop-filter: blur(2px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 110;
+      padding: 16px;
+    }
+    .modal-backdrop.is-visible { display: flex; }
+
+    .modal-box {
+      background: #FFFFFF;
+      border: 3px solid #EADFCB;
+      border-radius: 22px;
+      padding: 22px 28px;
+      max-width: 420px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.22);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .modal-title {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- =================================================================
+         共通ヘッダー（問題プレイ中のみ表示）
+         ================================================================= -->
+    <header id="topHeader" class="top-header" aria-label="がくしゅうの しんちょく">
+      <div class="header-left">
+        <button id="btnHome" class="btn-ghost-sm" type="button" aria-label="はじめの がめんに もどる">
+          🏠 <span>もどる</span>
+        </button>
+        <div id="qCounter" class="q-counter">1 / 10</div>
+        <div id="progressDots" class="progress-dots" aria-hidden="true"></div>
+      </div>
+
+      <nav class="step-strip" aria-label="いまの ステップ">
+        <span class="step-pill" data-step="listen">① きく・えらぶ</span>
+        <span class="step-pill" data-step="trace">② なぞる(2かい)</span>
+        <span class="step-pill" data-step="free">③ じぶんで(2かい)</span>
+        <span class="step-pill" data-step="compare">④ みくらべる</span>
+      </nav>
+
+      <div class="header-right">
+        <button id="btnSpeedCycle" class="btn-ghost-sm" type="button" aria-label="よみあげの はやさ">
+          🙂 ふつう
+        </button>
+        <button id="btnSfxToggle" class="btn-ghost-sm" type="button" aria-label="こうかおん オン オフ">
+          🔔
+        </button>
+      </div>
+    </header>
+
+    <!-- =================================================================
+         画面0：スタート画面（コース＆設定選択）
+         ================================================================= -->
+    <section id="screenStart" class="screen is-active" aria-label="スタートがめん">
+      <div class="start-wrap">
+        <div class="hero-card">
+          <div class="hero-title-row">
+            <div class="floating-kana" aria-hidden="true">
+              <span class="kana-badge kb-1">ゃ</span>
+              <span class="kana-badge kb-2">ゅ</span>
+              <span class="kana-badge kb-3">ょ</span>
+            </div>
+            <h1 class="app-title">ちいさい ひらがな かるた</h1>
+            <p class="app-subtitle">
+              <span class="mini-flow-tag">① きいて えらぶ</span>
+              <span class="mini-flow-tag">② なぞって かく</span>
+              <span class="mini-flow-tag">③ みくらべる</span>
+            </p>
+          </div>
+
+          <div class="start-section">
+            <p class="section-label">コースを えらぼう（1セット 10もん）</p>
+            <div id="courseGrid" class="course-grid" role="radiogroup" aria-label="しゅつだいコース"></div>
+          </div>
+
+          <div class="settings-bar" aria-label="せんせいの せってい">
+            <div class="setting-group">
+              <span class="setting-name">じぶんで:</span>
+              <button type="button" class="pill-toggle is-active" data-setting="freeRef" data-value="side">そとにおてほん</button>
+              <button type="button" class="pill-toggle" data-setting="freeRef" data-value="hide">かくす</button>
+            </div>
+            <div class="setting-group">
+              <span class="setting-name">よみあげ:</span>
+              <button type="button" class="pill-toggle is-active" data-setting="speechStyle" data-value="word">ことばつき</button>
+              <button type="button" class="pill-toggle" data-setting="speechStyle" data-value="syllable">おとだけ</button>
+            </div>
+            <div class="setting-group">
+              <span class="setting-name">はやさ:</span>
+              <button type="button" class="pill-toggle" data-setting="speechRate" data-value="slow">ゆっくり</button>
+              <button type="button" class="pill-toggle is-active" data-setting="speechRate" data-value="normal">ふつう</button>
+              <button type="button" class="pill-toggle" data-setting="speechRate" data-value="fast">はやい</button>
+            </div>
+          </div>
+
+          <div class="start-cta-row">
+            <button id="btnStart" class="btn-3d btn-primary btn-start" type="button">
+              ▶ はじめる
+            </button>
+          </div>
+
+          <div id="startVoiceWarning" class="voice-warning" role="status">
+            ⚠️ このブラウザは おんせいよみあげに たいおう していないか、おとが でない せってい です。「ヒント」を つかって すすめられます。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         画面1・2：音声読み上げ ＆ カルタ選択画面（常に10枚表示）
+         ================================================================= -->
+    <section id="screenKaruta" class="screen karuta-screen" aria-label="かるた えらび">
+      <div class="listen-bar">
+        <div class="listen-left">
+          <button id="btnReplayAudio" class="btn-3d btn-sky btn-listen" type="button">
+            🔊 もういちど きく
+          </button>
+          <span id="listenMessage" class="listen-message">おとを きいて ふだを えらぼう！</span>
+        </div>
+        <div class="listen-right">
+          <span id="hintChip" class="hint-chip" role="status"></span>
+          <button id="btnHint" class="btn-3d btn-soft" type="button">
+            💡 ヒント
+          </button>
+        </div>
+      </div>
+
+      <!-- 畳風カルタ盤面（常に10枚を描画） -->
+      <div id="tatamiBoard" class="tatami-board" role="group" aria-label="かるたの ふだ 10まい"></div>
+
+      <!-- 正解時のうれしいオーバーレイ -->
+      <div id="correctOverlay" class="correct-overlay" role="dialog" aria-modal="true" aria-labelledby="correctBadgeText">
+        <div class="correct-dialog">
+          <div id="correctBadgeText" class="correct-badge">⭕ せいかい！</div>
+          <div class="correct-showcase">
+            <div id="correctBigChar" class="correct-big-char">しゃ</div>
+            <div class="correct-word-box">
+              <div id="correctEmoji" class="correct-emoji" aria-hidden="true">📷</div>
+              <div id="correctWord" class="correct-word">しゃしん</div>
+            </div>
+          </div>
+          <button id="btnGoWrite" class="btn-3d btn-primary" type="button">
+            ✏️ かく れんしゅうへ ▶
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         画面3・4：なぞり練習（2回）＆ なぞりなし練習（2回）
+         ================================================================= -->
+    <section id="screenWriting" class="screen writing-screen" aria-label="かきかた れんしゅう">
+      <div class="writing-banner">
+        <div class="writing-banner-left">
+          <span id="phaseBadge" class="phase-badge is-trace">なぞり 1かいめ</span>
+          <span id="writingInstruction" class="writing-instruction">うすい おてほんを なぞろう！</span>
+        </div>
+        <div class="writing-banner-right">
+          <div id="writingWordPill" class="word-mini-pill">
+            <span id="writingEmoji">📷</span>
+            <span id="writingWord">しゃしん</span>
+            <button id="btnWriteAudio" type="button" aria-label="おとを きく" style="font-size:1.1em; padding:0 2px;">🔊</button>
+          </div>
+          <!-- 「じぶんで」で枠外にお手本を参照表示するボックス -->
+          <div id="sideRefWrap" class="side-ref-wrap">
+            <span class="side-ref-label">おてほん</span>
+            <canvas id="sideRefCanvas" class="side-ref-canvas"></canvas>
+          </div>
+          <button id="btnPeekModel" class="btn-ghost-sm" type="button" style="display:none;">
+            👀 ちらっと みる
+          </button>
+        </div>
+      </div>
+
+      <div class="writing-stage-area">
+        <div id="boardOuter" class="board-container-outer">
+          <div id="boardFrame" class="board-frame">
+            <!-- 下層：マス目・十字点線リーダー・左下ハイライト・お手本（絶対に消えないレイヤー） -->
+            <canvas id="guideCanvas" class="board-canvas"></canvas>
+            <!-- 上層：手書きストローク専用レイヤー（ここだけを消去可能） -->
+            <canvas id="inkCanvas" class="board-canvas"></canvas>
+          </div>
+        </div>
+        <div id="cellLabelsRow" class="cell-labels-row">
+          <div>おおきい もじ</div>
+          <div class="cell-label-small">ちいさい もじ（ひだりした）</div>
+        </div>
+      </div>
+
+      <!-- ボタンは描画Canvasの外側・下部中央にゆとりを持って配置 -->
+      <div class="writing-controls">
+        <div class="controls-left">
+          <button id="btnUndo" class="btn-3d btn-soft" type="button">↩ もどす</button>
+          <button id="btnClear" class="btn-3d btn-warn" type="button">🧽 けす</button>
+          <div class="pen-colors" role="group" aria-label="えんぴつの いろ">
+            <button type="button" class="pen-dot is-selected" data-color="#1E2937" style="background:#1E2937;" aria-label="くろ"></button>
+            <button type="button" class="pen-dot" data-color="#0369A1" style="background:#0369A1;" aria-label="あお"></button>
+            <button type="button" class="pen-dot" data-color="#C2410C" style="background:#C2410C;" aria-label="あか"></button>
+          </div>
+        </div>
+
+        <div class="controls-center">
+          <div id="attemptDots" class="attempt-dots" aria-label="れんしゅうの かいすう">
+            <span>なぞり</span>
+            <span class="a-dot" data-idx="0"></span>
+            <span class="a-dot" data-idx="1"></span>
+            <span style="margin-left:6px;">じぶんで</span>
+            <span class="a-dot" data-idx="2"></span>
+            <span class="a-dot" data-idx="3"></span>
+          </div>
+        </div>
+
+        <div class="controls-right">
+          <button id="btnWriteNext" class="btn-3d btn-primary" type="button">
+            つぎへ ▶
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         画面5：見比べ画面（4回分の描画＋お手本比較）
+         ================================================================= -->
+    <section id="screenCompare" class="screen compare-screen" aria-label="みくらべ がめん">
+      <div class="compare-header">
+        <div class="compare-title-group">
+          <h2 class="compare-title">✨ みくらべて みよう！</h2>
+          <div class="word-mini-pill">
+            <span id="compareEmoji">📷</span>
+            <span id="compareWord">しゃしん</span>
+            <button id="btnCompareAudio" type="button" aria-label="おとを きく" style="font-size:1.1em; padding:0 2px;">🔊</button>
+          </div>
+          <button id="btnToggleOverlay" class="btn-ghost-sm" type="button">
+            👻 おてほんを かさねる: オン
+          </button>
+        </div>
+
+        <div class="compare-ref-inline">
+          <span class="side-ref-label" style="color:#57534E;">おてほん</span>
+          <canvas id="compareRefCanvas" class="compare-ref-canvas"></canvas>
+        </div>
+      </div>
+
+      <div id="compareGrid" class="compare-grid">
+        <div class="compare-card is-trace">
+          <div class="compare-card-head">
+            <span class="compare-tag">なぞり 1かいめ</span>
+          </div>
+          <div class="compare-canvas-slot"><canvas id="cmpCanvas0" class="compare-canvas"></canvas></div>
+        </div>
+        <div class="compare-card is-trace">
+          <div class="compare-card-head">
+            <span class="compare-tag">なぞり 2かいめ</span>
+          </div>
+          <div class="compare-canvas-slot"><canvas id="cmpCanvas1" class="compare-canvas"></canvas></div>
+        </div>
+        <div class="compare-card is-free">
+          <div class="compare-card-head">
+            <span class="compare-tag">じぶんで 1かいめ</span>
+          </div>
+          <div class="compare-canvas-slot"><canvas id="cmpCanvas2" class="compare-canvas"></canvas></div>
+        </div>
+        <div class="compare-card is-free">
+          <div class="compare-card-head">
+            <span class="compare-tag">じぶんで 2かいめ</span>
+          </div>
+          <div class="compare-canvas-slot"><canvas id="cmpCanvas3" class="compare-canvas"></canvas></div>
+        </div>
+      </div>
+
+      <div class="compare-footer">
+        <div class="self-check-group" role="group" aria-label="じぶんで チェック">
+          <span class="self-check-label">どうだった？</span>
+          <button type="button" class="stamp-btn" data-stamp="great">🌟 よく かけた！</button>
+          <button type="button" class="stamp-btn" data-stamp="pos">🎯 ひだりした ばっちり</button>
+          <button type="button" class="stamp-btn" data-stamp="try">💪 つぎも がんばる</button>
+        </div>
+        <button id="btnNextQuestion" class="btn-3d btn-ok" type="button">
+          つぎの もんだいへ ▶
+        </button>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         完了画面（10問クリア）
+         ================================================================= -->
+    <section id="screenComplete" class="screen" aria-label="かんりょう がめん">
+      <div class="complete-wrap">
+        <canvas id="confettiCanvas"></canvas>
+        <div class="complete-card">
+          <!-- インラインSVG はなまる -->
+          <svg class="hanamaru-svg" viewBox="0 0 120 120" aria-hidden="true">
+            <path d="M60 8 C66 2, 76 6, 75 16 C85 10, 95 19, 89 29 C101 28, 106 40, 97 48 C109 53, 108 67, 97 71 C106 80, 100 92, 88 90 C93 102, 83 110, 73 103 C72 114, 59 117, 53 107 C45 116, 33 111, 33 99 C21 104, 14 93, 21 83 C9 81, 7 67, 17 61 C7 53, 11 40, 23 39 C17 28, 26 18, 37 23 C36 11, 49 7, 56 16 C57 12, 58 10, 60 8 Z"
+                  fill="#FFF7ED" stroke="#EF4444" stroke-width="4.5" stroke-linejoin="round" />
+            <circle cx="60" cy="60" r="32" fill="none" stroke="#EF4444" stroke-width="4" />
+            <text x="60" y="56" text-anchor="middle" font-size="16" font-weight="700" fill="#DC2626">よく</text>
+            <text x="60" y="75" text-anchor="middle" font-size="15" font-weight="700" fill="#DC2626">できました</text>
+          </svg>
+
+          <div>
+            <h2 class="complete-title">10もん ぜんぶ クリア！</h2>
+            <p class="complete-sub">タップすると おとが もういちど きけるよ</p>
+          </div>
+
+          <div id="summaryChips" class="summary-chips"></div>
+
+          <div class="complete-actions">
+            <button id="btnPlayAgain" class="btn-3d btn-primary" type="button">
+              🔄 あたらしい 10もんを はじめる
+            </button>
+            <button id="btnBackToTitle" class="btn-3d btn-soft" type="button">
+              🏠 コースを えらぶ
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- カスタム確認モーダル（confirm()の代替） -->
+  <div id="homeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="homeModalTitle">
+    <div class="modal-box">
+      <h3 id="homeModalTitle" class="modal-title">はじめの がめんに もどりますか？</h3>
+      <div class="modal-actions">
+        <button id="btnModalCancel" class="btn-3d btn-soft" type="button">つづける</button>
+        <button id="btnModalConfirm" class="btn-3d btn-warn" type="button">もどる</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    'use strict';
+
+    /* =========================================================================
+       1. 教材データ定義（すべて左マス＝大きい文字、右マス＝小さい文字の2マス構成）
+       ========================================================================= */
+    const KANA_ITEMS = [
+      // せいおん（拗音：きゃ〜りょ）
+      { id: 'kya', big: 'き', small: 'ゃ', pair: 'きゃ', group: 'seion', row: 'kya', word: 'きゃべつ', emoji: '🥬', phrase: 'きゃべつの、きゃ' },
+      { id: 'kyu', big: 'き', small: 'ゅ', pair: 'きゅ', group: 'seion', row: 'kya', word: 'きゅうり', emoji: '🥒', phrase: 'きゅうりの、きゅ' },
+      { id: 'kyo', big: 'き', small: 'ょ', pair: 'きょ', group: 'seion', row: 'kya', word: 'きょうりゅう', emoji: '🦕', phrase: 'きょうりゅうの、きょ' },
+
+      { id: 'sha', big: 'し', small: 'ゃ', pair: 'しゃ', group: 'seion', row: 'sha', word: 'しゃしん', emoji: '📷', phrase: 'しゃしんの、しゃ' },
+      { id: 'shu', big: 'し', small: 'ゅ', pair: 'しゅ', group: 'seion', row: 'sha', word: 'しゅくだい', emoji: '📒', phrase: 'しゅくだいの、しゅ' },
+      { id: 'sho', big: 'し', small: 'ょ', pair: 'しょ', group: 'seion', row: 'sha', word: 'しょうぼうしゃ', emoji: '🚒', phrase: 'しょうぼうしゃの、しょ' },
+
+      { id: 'cha', big: 'ち', small: 'ゃ', pair: 'ちゃ', group: 'seion', row: 'cha', word: 'ちゃわん', emoji: '🍚', phrase: 'ちゃわんの、ちゃ' },
+      { id: 'chu', big: 'ち', small: 'ゅ', pair: 'ちゅ', group: 'seion', row: 'cha', word: 'ちゅうりっぷ', emoji: '🌷', phrase: 'ちゅうりっぷの、ちゅ' },
+      { id: 'cho', big: 'ち', small: 'ょ', pair: 'ちょ', group: 'seion', row: 'cha', word: 'ちょうちょ', emoji: '🦋', phrase: 'ちょうちょの、ちょ' },
+
+      { id: 'nya', big: 'に', small: 'ゃ', pair: 'にゃ', group: 'seion', row: 'nya', word: 'にゃんこ', emoji: '🐱', phrase: 'にゃんこの、にゃ' },
+      { id: 'nyu', big: 'に', small: 'ゅ', pair: 'にゅ', group: 'seion', row: 'nya', word: 'ぎゅうにゅう', emoji: '🥛', phrase: 'ぎゅうにゅうの、にゅ' },
+      { id: 'nyo', big: 'に', small: 'ょ', pair: 'にょ', group: 'seion', row: 'nya', word: 'にょろにょろ', emoji: '🐍', phrase: 'にょろにょろの、にょ' },
+
+      { id: 'hya', big: 'ひ', small: 'ゃ', pair: 'ひゃ', group: 'seion', row: 'hya', word: 'ひゃくえん', emoji: '🪙', phrase: 'ひゃくえんの、ひゃ' },
+      { id: 'hyu', big: 'ひ', small: 'ゅ', pair: 'ひゅ', group: 'seion', row: 'hya', word: 'ひゅーっと', emoji: '🌬️', phrase: 'かぜが、ひゅーっと、の、ひゅ' },
+      { id: 'hyo', big: 'ひ', small: 'ょ', pair: 'ひょ', group: 'seion', row: 'hya', word: 'ひょうたん', emoji: '🫙', phrase: 'ひょうたんの、ひょ' },
+
+      { id: 'mya', big: 'み', small: 'ゃ', pair: 'みゃ', group: 'seion', row: 'mya', word: 'みゃく', emoji: '💓', phrase: 'むねの、みゃくの、みゃ' },
+      { id: 'myu', big: 'み', small: 'ゅ', pair: 'みゅ', group: 'seion', row: 'mya', word: 'みゅーじっく', emoji: '🎵', phrase: 'みゅーじっくの、みゅ' },
+      { id: 'myo', big: 'み', small: 'ょ', pair: 'みょ', group: 'seion', row: 'mya', word: 'みょうじ', emoji: '📛', phrase: 'みょうじの、みょ' },
+
+      { id: 'rya', big: 'り', small: 'ゃ', pair: 'りゃ', group: 'seion', row: 'rya', word: 'りゃくご', emoji: '📝', phrase: 'りゃくごの、りゃ' },
+      { id: 'ryu', big: 'り', small: 'ゅ', pair: 'りゅ', group: 'seion', row: 'rya', word: 'りゅう', emoji: '🐉', phrase: 'りゅうの、りゅ' },
+      { id: 'ryo', big: 'り', small: 'ょ', pair: 'りょ', group: 'seion', row: 'rya', word: 'りょこう', emoji: '🧳', phrase: 'りょこうの、りょ' },
+
+      // だくおん・はんだくおん（ぎゃ〜ぴょ）
+      { id: 'gya', big: 'ぎ', small: 'ゃ', pair: 'ぎゃ', group: 'dakuon', row: 'gya', word: 'ぎゃく', emoji: '🔄', phrase: 'ぎゃくの、ぎゃ' },
+      { id: 'gyu', big: 'ぎ', small: 'ゅ', pair: 'ぎゅ', group: 'dakuon', row: 'gya', word: 'ぎゅうにゅう', emoji: '🥛', phrase: 'ぎゅうにゅうの、ぎゅ' },
+      { id: 'gyo', big: 'ぎ', small: 'ょ', pair: 'ぎょ', group: 'dakuon', row: 'gya', word: 'ぎょうざ', emoji: '🥟', phrase: 'ぎょうざの、ぎょ' },
+
+      { id: 'ja', big: 'じ', small: 'ゃ', pair: 'じゃ', group: 'dakuon', row: 'ja', word: 'じゃがいも', emoji: '🥔', phrase: 'じゃがいもの、じゃ' },
+      { id: 'ju', big: 'じ', small: 'ゅ', pair: 'じゅ', group: 'dakuon', row: 'ja', word: 'じゅーす', emoji: '🧃', phrase: 'じゅーすの、じゅ' },
+      { id: 'jo', big: 'じ', small: 'ょ', pair: 'じょ', group: 'dakuon', row: 'ja', word: 'じょうろ', emoji: '🚿', phrase: 'じょうろの、じょ' },
+
+      { id: 'bya', big: 'び', small: 'ゃ', pair: 'びゃ', group: 'dakuon', row: 'bya', word: 'びゃくや', emoji: '❄️', phrase: 'びゃくやの、びゃ' },
+      { id: 'byu', big: 'び', small: 'ゅ', pair: 'びゅ', group: 'dakuon', row: 'bya', word: 'びゅーんと', emoji: '💨', phrase: 'びゅーんとの、びゅ' },
+      { id: 'byo', big: 'び', small: 'ょ', pair: 'びょ', group: 'dakuon', row: 'bya', word: 'びょういん', emoji: '🏥', phrase: 'びょういんの、びょ' },
+
+      { id: 'pya', big: 'ぴ', small: 'ゃ', pair: 'ぴゃ', group: 'dakuon', row: 'pya', word: 'ろっぴゃく', emoji: '🔢', phrase: 'ろっぴゃくの、ぴゃ' },
+      { id: 'pyu', big: 'ぴ', small: 'ゅ', pair: 'ぴゅ', group: 'dakuon', row: 'pya', word: 'ぴゅーっと', emoji: '🌬️', phrase: 'ぴゅーっとの、ぴゅ' },
+      { id: 'pyo', big: 'ぴ', small: 'ょ', pair: 'ぴょ', group: 'dakuon', row: 'pya', word: 'ぴょんと', emoji: '🐸', phrase: 'かえるが、ぴょんとの、ぴょ' }
+    ];
+
+    const ITEM_BY_ID = Object.fromEntries(KANA_ITEMS.map((item) => [item.id, item]));
+
+    // コース定義（すべて1セット10問・盤面は常時10枚／毎問すべて入れ替え）
+    const COURSES = [
+      {
+        id: 'recommended',
+        name: 'おすすめ',
+        sub: 'よくでる 10こ',
+        ids: ['kya','kyu','kyo','sha','shu','sho','cha','chu','cho','ja','ju','jo','nya','gyu','byo','pyo','ryo','hya']
+      },
+      {
+        id: 'seion',
+        name: 'せいおん',
+        sub: 'きゃ〜りょ',
+        ids: KANA_ITEMS.filter((i) => i.group === 'seion').map((i) => i.id)
+      },
+      {
+        id: 'dakuon',
+        name: 'だくおん・はんだくおん',
+        sub: 'ぎゃ〜ぴょ',
+        ids: KANA_ITEMS.filter((i) => i.group === 'dakuon').map((i) => i.id)
+      },
+      {
+        id: 'all',
+        name: 'ぜんぶ まぜる',
+        sub: 'きゃ〜ぴょ',
+        ids: KANA_ITEMS.map((i) => i.id)
+      }
+    ];
+
+    const TOTAL_QUESTIONS = 10;
+    const RATE_MAP = {
+      slow:   { rate: 0.62, label: '🐢 ゆっくり' },
+      normal: { rate: 0.85, label: '🙂 ふつう' },
+      fast:   { rate: 1.08, label: '🐇 はやい' }
+    };
+    const RATE_ORDER = ['slow', 'normal', 'fast'];
+
+    /* =========================================================================
+       2. フォント描画メトリクス計測（技術検証ポイント①の解決）
+       -------------------------------------------------------------------------
+       フォントごとに「ゃ・ゅ・ょ・っ」等の内部余白・ベースラインが異なるため、
+       オフスクリーンCanvasに1回だけ描画して実インクの境界ボックス(alpha>20)を
+       キャッシュ計測する。これにより、どのOS・どの教科書体でも
+       ・左マス文字は「マス中央」
+       ・右マス小文字は「4分割した左下エリアのど真ん中」
+       に一切のはみ出し・ズレなく正確に配置できる。
+       ========================================================================= */
+    const glyphMetricsCache = new Map();
+    const measureCanvas = document.createElement('canvas');
+    measureCanvas.width = 240;
+    measureCanvas.height = 240;
+    const measureCtx = measureCanvas.getContext('2d', { willReadFrequently: true });
+
+    function getTextbookFontFamily() {
+      const val = getComputedStyle(document.documentElement).getPropertyValue('--font-kyokasho').trim();
+      return val || '"Klee One", "Hiragino Maru Gothic ProN", sans-serif';
+    }
+
+    function measureGlyphInk(ch) {
+      const fontFamily = getTextbookFontFamily();
+      const cacheKey = `${fontFamily}::${ch}`;
+      if (glyphMetricsCache.has(cacheKey)) {
+        return glyphMetricsCache.get(cacheKey);
+      }
+
+      const size = 240;
+      const refFontSize = 140;
+      const cx = size / 2;
+      const cy = size / 2;
+
+      try {
+        measureCtx.clearRect(0, 0, size, size);
+        measureCtx.font = `400 ${refFontSize}px ${fontFamily}`;
+        measureCtx.fillStyle = '#000000';
+        measureCtx.textAlign = 'center';
+        measureCtx.textBaseline = 'middle';
+        measureCtx.fillText(ch, cx, cy);
+
+        const data = measureCtx.getImageData(0, 0, size, size).data;
+        let minX = size, maxX = -1, minY = size, maxY = -1;
+
+        for (let y = 0; y < size; y++) {
+          const rowOff = y * size * 4;
+          for (let x = 0; x < size; x++) {
+            const alpha = data[rowOff + x * 4 + 3];
+            if (alpha > 20) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+
+        if (maxX >= minX && maxY >= minY) {
+          const inkW = maxX - minX + 1;
+          const inkH = maxY - minY + 1;
+          const inkCenterX = (minX + maxX) / 2;
+          const inkCenterY = (minY + maxY) / 2;
+          const metrics = {
+            offsetX: (inkCenterX - cx) / refFontSize,
+            offsetY: (inkCenterY - cy) / refFontSize,
+            normInkW: inkW / refFontSize,
+            normInkH: inkH / refFontSize
+          };
+          glyphMetricsCache.set(cacheKey, metrics);
+          return metrics;
+        }
+      } catch (err) {
+        console.warn('文字メトリクス計測フォールバック:', err);
+      }
+
+      const fallback = { offsetX: 0, offsetY: 0, normInkW: 0.72, normInkH: 0.72 };
+      glyphMetricsCache.set(cacheKey, fallback);
+      return fallback;
+    }
+
+    /**
+     * 実インク基準で指定座標に文字を精密センタリング描画するヘルパー
+     * @param {CanvasRenderingContext2D} ctx
+     * @param {string} ch - 描画する1文字
+     * @param {number} targetX - 実インク中心のX座標
+     * @param {number} targetY - 実インク中心のY座標
+     * @param {number} targetBoxSize - 収めたいインクの最大辺長(px)
+     * @param {string} fillStyle - 塗りつぶし色
+     * @param {number} minScaleRatio - targetBoxSizeに対する最大辺フィット基準
+     */
+    function drawCenteredGlyph(ctx, ch, targetX, targetY, targetBoxSize, fillStyle, fontWeight = 400) {
+      const m = measureGlyphInk(ch);
+      const maxNorm = Math.max(m.normInkW, m.normInkH, 0.25);
+      // 実インクの最大辺が targetBoxSize に一致するフォントサイズを逆算
+      const fontSize = targetBoxSize / maxNorm;
+      // フォント固有のオフセット分だけ逆方向にシフトして、インク中心をtarget座標に一致させる
+      const drawX = targetX - m.offsetX * fontSize;
+      const drawY = targetY - m.offsetY * fontSize;
+
+      ctx.save();
+      ctx.font = `${fontWeight} ${fontSize}px ${getTextbookFontFamily()}`;
+      ctx.fillStyle = fillStyle;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(ch, drawX, drawY);
+      ctx.restore();
+    }
+
+    /**
+     * 2マス練習枠（左マス＝大きい文字／右マス＝小さい文字＋点線十字リーダー）を描画
+     * @param {CanvasRenderingContext2D} ctx
+     * @param {number} width - 論理幅（高さの2倍を前提）
+     * @param {number} height - 論理高さ（1マスの辺長）
+     * @param {Object} item - 対象文字オブジェクト
+     * @param {Object} options - 表示オプション
+     */
+    function drawTwoCellBoard(ctx, width, height, item, options = {}) {
+      const {
+        showModel = false,
+        modelColor = '#B8C4D4',
+        showSmallZoneTint = true,
+        compact = false
+      } = options;
+
+      const cell = height;
+      ctx.clearRect(0, 0, width, height);
+
+      // 1. 紙の背景
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, height);
+
+      // 2. 右マスの「左下エリア（小さい文字の部屋）」をうすく色分け
+      if (showSmallZoneTint) {
+        ctx.fillStyle = 'rgba(251, 146, 60, 0.13)';
+        ctx.fillRect(cell, cell * 0.5, cell * 0.5, cell * 0.5);
+      }
+
+      // 3. お手本文字（下層に描くため手書き消去で絶対に消えない）
+      if (showModel && item) {
+        // 左マス：大きい文字を左マス中央に（インク最大辺 = 0.72 * cell）
+        drawCenteredGlyph(
+          ctx,
+          item.big,
+          cell * 0.5,
+          cell * 0.5,
+          cell * 0.72,
+          modelColor,
+          compact ? 600 : 400
+        );
+
+        // 右マス：小さい文字を「右マス4分割の左下エリア中央」に正確に配置
+        // 左下エリアの領域: x ∈ [cell, 1.5*cell], y ∈ [0.5*cell, 1.0*cell]
+        // 中心座標: (1.25 * cell, 0.75 * cell)
+        // エリア辺長(0.5*cell)の76%（= 0.38*cell）に実インクを収めることで、
+        // 十字リーダー線を絶対にまたがず美しい余白を保つ
+        drawCenteredGlyph(
+          ctx,
+          item.small,
+          cell * 1.25,
+          cell * 0.75,
+          cell * 0.38,
+          modelColor,
+          compact ? 600 : 400
+        );
+      }
+
+      // 4. 各マスの点線十字リーダー（上下左右4分割線）
+      ctx.save();
+      ctx.strokeStyle = compact ? '#A8B3C2' : '#94A3B8';
+      ctx.lineWidth = compact ? Math.max(1, cell * 0.018) : Math.max(1.5, cell * 0.008);
+      const dashLen = Math.max(4, cell * 0.032);
+      const gapLen = Math.max(3, cell * 0.025);
+      ctx.setLineDash([dashLen, gapLen]);
+
+      // 左マス 十字
+      ctx.beginPath();
+      ctx.moveTo(cell * 0.5, 0);
+      ctx.lineTo(cell * 0.5, cell);
+      ctx.moveTo(0, cell * 0.5);
+      ctx.lineTo(cell, cell * 0.5);
+      // 右マス 十字
+      ctx.moveTo(cell * 1.5, 0);
+      ctx.lineTo(cell * 1.5, cell);
+      ctx.moveTo(cell, cell * 0.5);
+      ctx.lineTo(cell * 2, cell * 0.5);
+      ctx.stroke();
+      ctx.restore();
+
+      // 5. 右マス左下エリアの控えめな内側強調ガイド（コンパクト表示以外）
+      if (showSmallZoneTint && !compact) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(234, 88, 12, 0.28)';
+        ctx.lineWidth = Math.max(1.5, cell * 0.008);
+        ctx.strokeRect(cell + 1, cell * 0.5 + 1, cell * 0.5 - 2, cell * 0.5 - 2);
+        ctx.restore();
+      }
+
+      // 6. マス境界線・外枠
+      ctx.save();
+      const borderW = compact ? Math.max(1.5, cell * 0.032) : Math.max(2.5, cell * 0.014);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = borderW;
+      // 中央仕切り線
+      ctx.beginPath();
+      ctx.moveTo(cell, 0);
+      ctx.lineTo(cell, cell);
+      ctx.stroke();
+      // 外枠
+      ctx.strokeRect(borderW / 2, borderW / 2, width - borderW, height - borderW);
+      ctx.restore();
+    }
+
+    /**
+     * 正規化座標 [0..1] で保存した手書きストロークを任意の解像度Canvasへ滑らかに描画
+     * （リサイズ時・見比べ画面でのぼやけ・ズレを完全に防止）
+     */
+    function renderStrokesOnCanvas(ctx, width, height, strokes) {
+      if (!strokes || strokes.length === 0) return;
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      for (const stroke of strokes) {
+        const pts = stroke.points;
+        if (!pts || pts.length === 0) continue;
+
+        ctx.strokeStyle = stroke.color || '#1E2937';
+        ctx.fillStyle = stroke.color || '#1E2937';
+        const baseW = Math.max(1.5, (stroke.widthRatio || 0.034) * height);
+
+        if (pts.length === 1) {
+          const p = pts[0];
+          const r = baseW * 0.5 * (p.pScale || 1);
+          ctx.beginPath();
+          ctx.arc(p.x * width, p.y * height, r, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
+
+        // 筆圧差がほとんどない場合は一括二次ベジェで高速・滑らかに描画
+        const hasPressureDiff = pts.some((pt) => pt.pScale && Math.abs(pt.pScale - 1) > 0.08);
+        if (!hasPressureDiff) {
+          ctx.lineWidth = baseW;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x * width, pts[0].y * height);
+          for (let i = 1; i < pts.length - 1; i++) {
+            const mx = ((pts[i].x + pts[i + 1].x) / 2) * width;
+            const my = ((pts[i].y + pts[i + 1].y) / 2) * height;
+            ctx.quadraticCurveTo(pts[i].x * width, pts[i].y * height, mx, my);
+          }
+          const last = pts[pts.length - 1];
+          ctx.lineTo(last.x * width, last.y * height);
+          ctx.stroke();
+        } else {
+          // Apple Pencil等の筆圧対応セグメント描画
+          let prevX = pts[0].x * width;
+          let prevY = pts[0].y * height;
+          for (let i = 1; i < pts.length; i++) {
+            const curr = pts[i];
+            const prev = pts[i - 1];
+            const midX = ((prev.x + curr.x) / 2) * width;
+            const midY = ((prev.y + curr.y) / 2) * height;
+            ctx.lineWidth = baseW * (curr.pScale || 1);
+            ctx.beginPath();
+            ctx.moveTo(prevX, prevY);
+            ctx.quadraticCurveTo(prev.x * width, prev.y * height, midX, midY);
+            ctx.stroke();
+            prevX = midX;
+            prevY = midY;
+          }
+          const last = pts[pts.length - 1];
+          ctx.lineWidth = baseW * (last.pScale || 1);
+          ctx.beginPath();
+          ctx.moveTo(prevX, prevY);
+          ctx.lineTo(last.x * width, last.y * height);
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    /* =========================================================================
+       3. 音声読み上げマネージャー（技術検証ポイント③：ブロック・非対応時配慮）
+       ========================================================================= */
+    const SpeechManager = {
+      supported: typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window,
+      jaVoice: null,
+      watchdogId: null,
+      speakingBtn: null,
+      hasFailed: false,
+
+      init() {
+        if (!this.supported) {
+          this.hasFailed = true;
+          return;
+        }
+        const pickVoice = () => {
+          try {
+            const voices = window.speechSynthesis.getVoices() || [];
+            const jaVoices = voices.filter((v) => /^ja/i.test(v.lang));
+            // 自然に聞こえる日本語音声を優先選択
+            this.jaVoice =
+              jaVoices.find((v) => /Kyoko|Otoya|Nanami|Haruka|Ayumi|Google 日本語/i.test(v.name)) ||
+              jaVoices.find((v) => v.localService) ||
+              jaVoices[0] ||
+              null;
+          } catch (e) {
+            console.warn('音声一覧の取得に失敗:', e);
+          }
+        };
+        pickVoice();
+        if (window.speechSynthesis.onvoiceschanged !== undefined) {
+          window.speechSynthesis.onvoiceschanged = pickVoice;
+        }
+      },
+
+      stop() {
+        if (this.watchdogId) {
+          clearTimeout(this.watchdogId);
+          this.watchdogId = null;
+        }
+        if (this.speakingBtn) {
+          this.speakingBtn.classList.remove('is-speaking');
+          this.speakingBtn = null;
+        }
+        if (this.supported) {
+          try {
+            window.speechSynthesis.cancel();
+          } catch (_) { /* ignore */ }
+        }
+      },
+
+      /**
+       * 指定テキストを日本語で読み上げる。非対応・ブロック時でも進行を止めない。
+       */
+      speak(text, { rate = 0.85, btn = null, onBlocked = null } = {}) {
+        this.stop();
+
+        if (!this.supported) {
+          this.hasFailed = true;
+          if (onBlocked) onBlocked();
+          return false;
+        }
+
+        try {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.lang = 'ja-JP';
+          utter.rate = rate;
+          utter.pitch = 1.05;
+          if (this.jaVoice) {
+            utter.voice = this.jaVoice;
+          }
+
+          if (btn) {
+            this.speakingBtn = btn;
+            btn.classList.add('is-speaking');
+          }
+
+          const finish = () => {
+            if (this.watchdogId) {
+              clearTimeout(this.watchdogId);
+              this.watchdogId = null;
+            }
+            if (this.speakingBtn === btn && btn) {
+              btn.classList.remove('is-speaking');
+              this.speakingBtn = null;
+            }
+          };
+
+          utter.onend = finish;
+          utter.onerror = (ev) => {
+            finish();
+            if (ev && ev.error && ev.error !== 'canceled' && ev.error !== 'interrupted') {
+              this.hasFailed = true;
+              if (onBlocked) onBlocked();
+            }
+          };
+
+          // 万が一 onend が発火しないブラウザでもUIが固まらないためのウォッチドッグ
+          this.watchdogId = setTimeout(finish, 4800);
+          window.speechSynthesis.speak(utter);
+          return true;
+        } catch (err) {
+          console.warn('読み上げ失敗:', err);
+          this.hasFailed = true;
+          if (btn) btn.classList.remove('is-speaking');
+          if (onBlocked) onBlocked();
+          return false;
+        }
+      },
+
+      buildQuestionSpeech(item, style) {
+        if (style === 'syllable') {
+          return `${item.pair}。${item.pair}。`;
+        }
+        return `${item.pair}。${item.phrase}。`;
+      }
+    };
+
+    /* =========================================================================
+       4. やさしい効果音（外部音声ファイル不要・Web Audio API合成）
+       ========================================================================= */
+    const SoundFX = {
+      ctx: null,
+      enabled: true,
+
+      unlock() {
+        try {
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) this.ctx = new AudioCtx();
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
+        } catch (_) { /* ignore */ }
+      },
+
+      tone(freq, startOffset, duration, type = 'sine', gainVal = 0.14) {
+        if (!this.enabled || !this.ctx) return;
+        try {
+          const now = this.ctx.currentTime + startOffset;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + duration + 0.02);
+        } catch (_) { /* ignore */ }
+      },
+
+      playCorrect() {
+        this.unlock();
+        this.tone(523.25, 0.00, 0.16, 'triangle', 0.16); // ド
+        this.tone(659.25, 0.09, 0.16, 'triangle', 0.16); // ミ
+        this.tone(783.99, 0.18, 0.28, 'triangle', 0.18); // ソ
+        this.tone(1046.5, 0.28, 0.36, 'sine', 0.14);     // 高いド
+      },
+
+      playGentleRetry() {
+        this.unlock();
+        this.tone(330, 0.00, 0.16, 'sine', 0.11);
+        this.tone(262, 0.12, 0.22, 'sine', 0.09);
+      },
+
+      playStep() {
+        this.unlock();
+        this.tone(587.33, 0.00, 0.12, 'triangle', 0.12);
+        this.tone(880.00, 0.08, 0.18, 'triangle', 0.12);
+      },
+
+      playErase() {
+        this.unlock();
+        this.tone(392, 0.00, 0.09, 'sine', 0.08);
+        this.tone(329, 0.06, 0.11, 'sine', 0.07);
+      },
+
+      playComplete() {
+        this.unlock();
+        const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
+        const times = [0.0, 0.11, 0.22, 0.34, 0.54, 0.66];
+        const durs  = [0.15, 0.15, 0.15, 0.25, 0.14, 0.45];
+        notes.forEach((f, idx) => this.tone(f, times[idx], durs[idx], 'triangle', 0.16));
+      }
+    };
+
+    /* =========================================================================
+       5. アプリ状態管理
+       ========================================================================= */
+    const state = {
+      screen: 'start', // 'start' | 'karuta' | 'writing' | 'compare' | 'complete'
+      settings: {
+        courseId: 'recommended',
+        freeRef: 'side',        // 'side' | 'hide'
+        speechStyle: 'word',    // 'word' | 'syllable'
+        speechRate: 'normal'    // 'slow' | 'normal' | 'fast'
+      },
+      currentCourse: null,
+      questions: [],            // 10問分の item配列
+      questionIndex: 0,         // 0..9
+      boardCards: [],           // 常時10枚 [{ id, item, frame }]
+      karutaLocked: false,      // 正解演出中の連打防止
+      hintLevel: 0,
+
+      // 現在の1問における4回の描画データ（正規化座標ストローク配列）
+      // 0: なぞり1回目, 1: なぞり2回目, 2: じぶんで1回目, 3: じぶんで2回目
+      attemptIndex: 0,
+      attemptsStrokes: [[], [], [], []],
+      lastClearedBackup: null,
+      emptyNextWarned: false,
+      peekActive: false,
+
+      penColor: '#1E2937',
+      showCompareOverlay: true,
+      selectedStamp: null,
+
+      // Pointer Events描画管理
+      activePointerId: null,
+      currentStroke: null,
+      boardW: 0,
+      boardH: 0,
+      confettiRAF: null
+    };
+
+    /* =========================================================================
+       6. DOM参照
+       ========================================================================= */
+    const $ = (id) => document.getElementById(id);
+    const els = {
+      topHeader: $('topHeader'),
+      qCounter: $('qCounter'),
+      progressDots: $('progressDots'),
+      btnHome: $('btnHome'),
+      btnSpeedCycle: $('btnSpeedCycle'),
+      btnSfxToggle: $('btnSfxToggle'),
+
+      screenStart: $('screenStart'),
+      courseGrid: $('courseGrid'),
+      btnStart: $('btnStart'),
+      startVoiceWarning: $('startVoiceWarning'),
+
+      screenKaruta: $('screenKaruta'),
+      btnReplayAudio: $('btnReplayAudio'),
+      listenMessage: $('listenMessage'),
+      btnHint: $('btnHint'),
+      hintChip: $('hintChip'),
+      tatamiBoard: $('tatamiBoard'),
+      correctOverlay: $('correctOverlay'),
+      correctBigChar: $('correctBigChar'),
+      correctEmoji: $('correctEmoji'),
+      correctWord: $('correctWord'),
+      btnGoWrite: $('btnGoWrite'),
+
+      screenWriting: $('screenWriting'),
+      phaseBadge: $('phaseBadge'),
+      writingInstruction: $('writingInstruction'),
+      writingEmoji: $('writingEmoji'),
+      writingWord: $('writingWord'),
+      btnWriteAudio: $('btnWriteAudio'),
+      sideRefWrap: $('sideRefWrap'),
+      sideRefCanvas: $('sideRefCanvas'),
+      btnPeekModel: $('btnPeekModel'),
+      boardOuter: $('boardOuter'),
+      boardFrame: $('boardFrame'),
+      guideCanvas: $('guideCanvas'),
+      inkCanvas: $('inkCanvas'),
+      cellLabelsRow: $('cellLabelsRow'),
+      attemptDots: $('attemptDots'),
+      btnUndo: $('btnUndo'),
+      btnClear: $('btnClear'),
+      btnWriteNext: $('btnWriteNext'),
+
+      screenCompare: $('screenCompare'),
+      compareEmoji: $('compareEmoji'),
+      compareWord: $('compareWord'),
+      btnCompareAudio: $('btnCompareAudio'),
+      btnToggleOverlay: $('btnToggleOverlay'),
+      compareRefCanvas: $('compareRefCanvas'),
+      compareGrid: $('compareGrid'),
+      cmpCanvases: [$('cmpCanvas0'), $('cmpCanvas1'), $('cmpCanvas2'), $('cmpCanvas3')],
+      btnNextQuestion: $('btnNextQuestion'),
+
+      screenComplete: $('screenComplete'),
+      confettiCanvas: $('confettiCanvas'),
+      summaryChips: $('summaryChips'),
+      btnPlayAgain: $('btnPlayAgain'),
+      btnBackToTitle: $('btnBackToTitle'),
+
+      toast: $('toast'),
+      homeModal: $('homeModal'),
+      btnModalCancel: $('btnModalCancel'),
+      btnModalConfirm: $('btnModalConfirm')
+    };
+
+    const guideCtx = els.guideCanvas.getContext('2d');
+    const inkCtx = els.inkCanvas.getContext('2d');
+
+    /* =========================================================================
+       7. ユーティリティ関数
+       ========================================================================= */
+    function shuffle(arr) {
+      const a = arr.slice();
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    function clamp(val, min, max) {
+      return Math.min(max, Math.max(min, val));
+    }
+
+    let toastTimer = null;
+    function showToast(msg, tone = 'info', duration = 2200) {
+      els.toast.textContent = msg;
+      els.toast.className = `toast is-visible tone-${tone}`;
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        els.toast.classList.remove('is-visible');
+      }, duration);
+    }
+
+    function currentItem() {
+      return state.questions[state.questionIndex] || null;
+    }
+
+    /**
+     * Canvasを親コンテナサイズ・devicePixelRatioに合わせて高DPIセットアップする
+     */
+    function setupHiDPICanvas(canvas, cssW, cssH) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const w = Math.max(2, Math.round(cssW));
+      const h = Math.max(2, Math.round(cssH));
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, w, h };
+    }
+
+    /* =========================================================================
+       8. 画面遷移・ヘッダー更新
+       ========================================================================= */
+    function showScreen(name) {
+      state.screen = name;
+      stopConfetti();
+
+      const map = {
+        start: els.screenStart,
+        karuta: els.screenKaruta,
+        writing: els.screenWriting,
+        compare: els.screenCompare,
+        complete: els.screenComplete
+      };
+      Object.entries(map).forEach(([k, el]) => {
+        el.classList.toggle('is-active', k === name);
+      });
+
+      const inPlay = name === 'karuta' || name === 'writing' || name === 'compare';
+      els.topHeader.classList.toggle('is-visible', inPlay);
+
+      if (inPlay) {
+        updateHeader();
+      }
+
+      // レイアウト確定後にCanvasサイズを再計算・再描画
+      requestAnimationFrame(() => {
+        if (name === 'writing') {
+          resizeAndRenderWritingBoard();
+          renderSideReferenceCanvas();
+        } else if (name === 'compare') {
+          renderCompareScreen();
+        }
+      });
+    }
+
+    function updateHeader() {
+      els.qCounter.textContent = `${state.questionIndex + 1} / ${TOTAL_QUESTIONS}`;
+
+      // 10問分のドットインジケーター
+      els.progressDots.innerHTML = '';
+      for (let i = 0; i < TOTAL_QUESTIONS; i++) {
+        const d = document.createElement('span');
+        d.className = 'p-dot';
+        if (i < state.questionIndex) d.classList.add('done');
+        else if (i === state.questionIndex) d.classList.add('current');
+        els.progressDots.appendChild(d);
+      }
+
+      // 5ステップ進行状況ピル
+      let activeStep = 'listen';
+      if (state.screen === 'writing') {
+        activeStep = state.attemptIndex < 2 ? 'trace' : 'free';
+      } else if (state.screen === 'compare') {
+        activeStep = 'compare';
+      }
+      const order = ['listen', 'trace', 'free', 'compare'];
+      const activeIdx = order.indexOf(activeStep);
+
+      document.querySelectorAll('.step-pill').forEach((pill) => {
+        const st = pill.dataset.step;
+        const idx = order.indexOf(st);
+        pill.className = 'step-pill';
+        if (idx < activeIdx) pill.classList.add('is-done');
+        else if (idx === activeIdx) {
+          pill.classList.add('is-active', `mode-${st}`);
+        }
+      });
+
+      updateSpeedButtonLabel();
+    }
+
+    function updateSpeedButtonLabel() {
+      const info = RATE_MAP[state.settings.speechRate] || RATE_MAP.normal;
+      els.btnSpeedCycle.textContent = info.label;
+    }
+
+    /* =========================================================================
+       9. スタート画面初期化・セット生成
+       ========================================================================= */
+    function renderCourseButtons() {
+      els.courseGrid.innerHTML = '';
+      COURSES.forEach((course) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `course-btn ${course.id === state.settings.courseId ? 'is-selected' : ''}`;
+        btn.setAttribute('role', 'radio');
+        btn.setAttribute('aria-checked', course.id === state.settings.courseId ? 'true' : 'false');
+        btn.innerHTML = `<span class="c-main">${course.name}</span><span class="c-sub">${course.sub}</span>`;
+        btn.addEventListener('click', () => {
+          SoundFX.unlock();
+          SoundFX.tone(660, 0, 0.08, 'sine', 0.09);
+          state.settings.courseId = course.id;
+          renderCourseButtons();
+        });
+        els.courseGrid.appendChild(btn);
+      });
+    }
+
+    function bindSettingPills() {
+      document.querySelectorAll('.pill-toggle').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          SoundFX.unlock();
+          const key = btn.dataset.setting;
+          const val = btn.dataset.value;
+          state.settings[key] = val;
+          document.querySelectorAll(`.pill-toggle[data-setting="${key}"]`).forEach((b) => {
+            b.classList.toggle('is-active', b.dataset.value === val);
+          });
+          updateSpeedButtonLabel();
+          SoundFX.tone(620, 0, 0.06, 'sine', 0.07);
+        });
+      });
+    }
+
+    function startNewSet() {
+      SoundFX.unlock();
+      SpeechManager.stop();
+
+      const course = COURSES.find((c) => c.id === state.settings.courseId) || COURSES[0];
+      state.currentCourse = course;
+      state.questionIndex = 0;
+      state.boardCards = [];
+
+      const targetIds = shuffle(course.ids).slice(0, TOTAL_QUESTIONS);
+      state.questions = targetIds.map((id) => ITEM_BY_ID[id]);
+
+      beginQuestion();
+    }
+
+    /**
+     * 毎問すべての札を入れ替えて10枚のカルタ盤面を生成する
+     * 正解の札を必ず1枚含め、直前の盤面に出ていなかった札を優先して補充する
+     */
+    function buildSwappedBoardCards(target) {
+      const prevIds = new Set(state.boardCards.map((c) => c.id));
+      const coursePool = state.currentCourse.ids.filter((id) => id !== target.id);
+
+      // 直前の盤面になかった札を優先し、不足分をコース内からランダム補完
+      const fresh = shuffle(coursePool.filter((id) => !prevIds.has(id)));
+      const reused = shuffle(coursePool.filter((id) => prevIds.has(id)));
+      const distractors = [...fresh, ...reused].slice(0, 9);
+
+      // 万が一コース内の候補が足りない場合は全体から補う
+      if (distractors.length < 9) {
+        const pickedSet = new Set([target.id, ...distractors]);
+        const extras = shuffle(
+          KANA_ITEMS.map((i) => i.id).filter((id) => !pickedSet.has(id))
+        );
+        distractors.push(...extras.slice(0, 9 - distractors.length));
+      }
+
+      const cardIds = shuffle([target.id, ...distractors]);
+      state.boardCards = cardIds.map((id, idx) => ({
+        id,
+        item: ITEM_BY_ID[id],
+        frame: idx % 4
+      }));
+    }
+
+    /* =========================================================================
+       10. ステップ1・2：音声読み上げ ＆ カルタ選択
+       ========================================================================= */
+    function beginQuestion() {
+      state.karutaLocked = false;
+      state.hintLevel = 0;
+      state.attemptIndex = 0;
+      state.attemptsStrokes = [[], [], [], []];
+      state.lastClearedBackup = null;
+      state.emptyNextWarned = false;
+      state.peekActive = false;
+      state.selectedStamp = null;
+
+      els.correctOverlay.classList.remove('is-visible');
+      els.hintChip.classList.remove('is-visible');
+      els.hintChip.textContent = '';
+      els.listenMessage.textContent = 'おとを きいて ふだを えらぼう！';
+
+      const target = currentItem();
+      if (target) {
+        buildSwappedBoardCards(target);
+      }
+
+      renderKarutaBoard(true);
+      showScreen('karuta');
+
+      // ユーザー操作起点（はじめる／つぎの もんだい）の直後に自動読み上げ
+      playCurrentQuestionAudio();
+    }
+
+    function playCurrentQuestionAudio() {
+      const item = currentItem();
+      if (!item) return;
+      const rate = (RATE_MAP[state.settings.speechRate] || RATE_MAP.normal).rate;
+      const text = SpeechManager.buildQuestionSpeech(item, state.settings.speechStyle);
+
+      SpeechManager.speak(text, {
+        rate,
+        btn: els.btnReplayAudio,
+        onBlocked: () => {
+          showToast('おとが でないときは「ヒント」を おしてね', 'info', 3000);
+          els.listenMessage.textContent = 'ヒントを みて えらべるよ！';
+        }
+      });
+    }
+
+    function renderKarutaBoard(animateFlip = false) {
+      els.tatamiBoard.innerHTML = '';
+
+      state.boardCards.forEach((card, slotIdx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = animateFlip ? 'karuta-card is-flip-in' : 'karuta-card';
+        if (animateFlip) {
+          btn.style.animationDelay = `${slotIdx * 20}ms`;
+        }
+        btn.dataset.frame = String(card.frame);
+        btn.dataset.cardId = card.id;
+        btn.setAttribute('aria-label', `${card.item.pair} の ふだ`);
+
+        const glyph = document.createElement('span');
+        glyph.className = 'card-glyph';
+        glyph.textContent = card.item.pair;
+        btn.appendChild(glyph);
+
+        btn.addEventListener('click', () => handleKarutaTap(card, btn));
+        els.tatamiBoard.appendChild(btn);
+      });
+    }
+
+    function handleKarutaTap(card, btnEl) {
+      if (state.karutaLocked || btnEl.disabled) return;
+      SoundFX.unlock();
+
+      const target = currentItem();
+      if (!target) return;
+
+      if (card.id === target.id) {
+        // 正解！
+        state.karutaLocked = true;
+        SpeechManager.stop();
+        SoundFX.playCorrect();
+        btnEl.classList.add('is-correct');
+
+        // 正解お祝いオーバーレイ表示
+        els.correctBigChar.textContent = target.pair;
+        els.correctEmoji.textContent = target.emoji;
+        els.correctWord.textContent = target.word;
+        setTimeout(() => {
+          els.correctOverlay.classList.add('is-visible');
+          SpeechManager.speak(`せいかい！${target.phrase}`, {
+            rate: (RATE_MAP[state.settings.speechRate] || RATE_MAP.normal).rate
+          });
+        }, 320);
+      } else {
+        // 誤答時はやさしく教えて選び直し可能にする
+        SoundFX.playGentleRetry();
+        btnEl.classList.remove('is-wrong');
+        void btnEl.offsetWidth; // アニメーション再トリガー
+        btnEl.classList.add('is-wrong');
+        showToast(`おしい！ いまのは「${card.item.pair}」だよ。もういちど きこう！`, 'retry', 2400);
+      }
+    }
+
+    function showHint() {
+      const target = currentItem();
+      if (!target) return;
+      SoundFX.unlock();
+      state.hintLevel += 1;
+
+      if (state.hintLevel === 1) {
+        els.hintChip.textContent = `${target.emoji} 「${target.word}」の おと`;
+        els.hintChip.classList.add('is-visible');
+        SoundFX.tone(740, 0, 0.1, 'sine', 0.1);
+      } else if (state.hintLevel === 2) {
+        els.hintChip.textContent = `${target.emoji} はじめは「${target.big}」だよ`;
+        els.hintChip.classList.add('is-visible');
+        // 正解を含む同じ大文字（または先頭行）の札を軽く光らせる
+        document.querySelectorAll('.karuta-card').forEach((c) => {
+          if (c.dataset.cardId === target.id) {
+            c.classList.add('is-hint-glow');
+          }
+        });
+      } else {
+        els.hintChip.textContent = `こたえは「${target.pair}」だよ！`;
+        document.querySelectorAll('.karuta-card').forEach((c) => {
+          if (c.dataset.cardId === target.id) {
+            c.classList.add('is-hint-glow');
+          }
+        });
+      }
+    }
+
+    /* =========================================================================
+       11. ステップ3・4：なぞり練習（2回）＆ なぞりなし練習（2回）
+       ========================================================================= */
+    function enterWritingStep(attemptIdx) {
+      state.attemptIndex = attemptIdx;
+      state.emptyNextWarned = false;
+      state.lastClearedBackup = null;
+      state.peekActive = false;
+
+      const item = currentItem();
+      const isTrace = attemptIdx < 2;
+      const roundNum = (attemptIdx % 2) + 1;
+
+      els.phaseBadge.textContent = isTrace ? `なぞり ${roundNum}かいめ` : `じぶんで ${roundNum}かいめ`;
+      els.phaseBadge.className = `phase-badge ${isTrace ? 'is-trace' : 'is-free'}`;
+
+      els.writingInstruction.textContent = isTrace
+        ? 'うすい おてほんを なぞろう！'
+        : 'ひだりしたに きをつけて じぶんで かこう！';
+
+      els.writingEmoji.textContent = item.emoji;
+      els.writingWord.textContent = item.word;
+
+      // 「じぶんで」時の枠外お手本表示設定
+      const showSideRef = !isTrace && state.settings.freeRef === 'side';
+      const showPeekBtn = !isTrace && state.settings.freeRef === 'hide';
+      els.sideRefWrap.classList.toggle('is-visible', showSideRef);
+      els.btnPeekModel.style.display = showPeekBtn ? 'inline-flex' : 'none';
+
+      // 回数インジケーター更新
+      els.attemptDots.querySelectorAll('.a-dot').forEach((dot) => {
+        const idx = Number(dot.dataset.idx);
+        dot.className = 'a-dot';
+        if (idx < attemptIdx) dot.classList.add('done');
+        else if (idx === attemptIdx) dot.classList.add(isTrace ? 'active-trace' : 'active-free');
+      });
+
+      // ボタン表記
+      els.btnWriteNext.textContent = attemptIdx === 3 ? 'みくらべる ▶' : 'つぎへ ▶';
+
+      if (state.screen !== 'writing') {
+        showScreen('writing');
+      } else {
+        updateHeader();
+        resizeAndRenderWritingBoard();
+        renderSideReferenceCanvas();
+      }
+    }
+
+    function renderSideReferenceCanvas() {
+      const item = currentItem();
+      if (!item || !els.sideRefWrap.classList.contains('is-visible')) return;
+      const rect = els.sideRefCanvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const { ctx, w, h } = setupHiDPICanvas(els.sideRefCanvas, rect.width, rect.height);
+      drawTwoCellBoard(ctx, w, h, item, {
+        showModel: true,
+        modelColor: '#1E2937',
+        showSmallZoneTint: true,
+        compact: true
+      });
+    }
+
+    function resizeAndRenderWritingBoard() {
+      if (state.screen !== 'writing') return;
+      const rect = els.boardOuter.getBoundingClientRect();
+      if (rect.width < 40 || rect.height < 40) return;
+
+      // 厳密に 2 : 1 の縦横比を保ちながら、画面内で最大サイズを計算
+      const pad = 6;
+      const availW = Math.max(80, rect.width - pad);
+      const availH = Math.max(40, rect.height - pad);
+      const boardH = Math.floor(Math.min(availH, availW / 2));
+      const boardW = boardH * 2;
+
+      state.boardW = boardW;
+      state.boardH = boardH;
+
+      els.boardFrame.style.width = `${boardW}px`;
+      els.boardFrame.style.height = `${boardH}px`;
+      els.cellLabelsRow.style.width = `${boardW}px`;
+
+      setupHiDPICanvas(els.guideCanvas, boardW, boardH);
+      setupHiDPICanvas(els.inkCanvas, boardW, boardH);
+
+      renderGuideLayer();
+      renderInkLayer();
+    }
+
+    /**
+     * 下層Canvas描画：マス目・点線十字リーダー・左下エリア色分け・（なぞり時は）お手本
+     * ※このレイヤーは「けす」ボタンでは絶対に触らない
+     */
+    function renderGuideLayer() {
+      const item = currentItem();
+      if (!item || state.boardW < 10 || state.boardH < 10) return;
+      const isTrace = state.attemptIndex < 2;
+      const showModel = isTrace || state.peekActive;
+
+      drawTwoCellBoard(guideCtx, state.boardW, state.boardH, item, {
+        showModel,
+        modelColor: isTrace ? '#C5D0DF' : '#FCD34D',
+        showSmallZoneTint: true,
+        compact: false
+      });
+    }
+
+    /**
+     * 上層Canvas描画：手書きの線のみを描画・消去する専用レイヤー
+     */
+    function renderInkLayer() {
+      if (state.boardW < 10 || state.boardH < 10) return;
+      inkCtx.clearRect(0, 0, state.boardW, state.boardH);
+      const strokes = state.attemptsStrokes[state.attemptIndex] || [];
+      renderStrokesOnCanvas(inkCtx, state.boardW, state.boardH, strokes);
+    }
+
+    /* ----- Pointer Events API による滑らかな手書き入力 ----- */
+    function getNormalizedPoint(ev) {
+      const rect = els.inkCanvas.getBoundingClientRect();
+      const x = clamp((ev.clientX - rect.left) / rect.width, 0, 1);
+      const y = clamp((ev.clientY - rect.top) / rect.height, 0, 1);
+      // ペン入力時のみ自然な筆圧補正（0.75〜1.28倍）
+      let pScale = 1;
+      if (ev.pointerType === 'pen' && typeof ev.pressure === 'number' && ev.pressure > 0) {
+        pScale = clamp(0.65 + ev.pressure * 0.9, 0.72, 1.32);
+      }
+      return { x, y, pScale };
+    }
+
+    function bindDrawingEvents() {
+      const canvas = els.inkCanvas;
+
+      canvas.addEventListener('pointerdown', (ev) => {
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        // 既に別の指／ペンが描画中なら無視（パームリジェクション補助）
+        if (state.activePointerId !== null) return;
+
+        ev.preventDefault();
+        SoundFX.unlock();
+        try {
+          canvas.setPointerCapture(ev.pointerId);
+        } catch (_) { /* ignore */ }
+
+        state.activePointerId = ev.pointerId;
+        state.lastClearedBackup = null;
+        state.emptyNextWarned = false;
+
+        const pt = getNormalizedPoint(ev);
+        const stroke = {
+          color: state.penColor,
+          widthRatio: 0.036,
+          points: [pt]
+        };
+        state.attemptsStrokes[state.attemptIndex].push(stroke);
+        state.currentStroke = stroke;
+        renderInkLayer();
+      }, { passive: false });
+
+      canvas.addEventListener('pointermove', (ev) => {
+        if (state.activePointerId !== ev.pointerId || !state.currentStroke) return;
+        ev.preventDefault();
+
+        const pts = state.currentStroke.points;
+        const last = pts[pts.length - 1];
+        const next = getNormalizedPoint(ev);
+
+        // 微小すぎる移動は間引いてデータを軽量＆滑らかに保つ
+        const dx = next.x - last.x;
+        const dy = next.y - last.y;
+        if (dx * dx + dy * dy > 0.000008) {
+          pts.push(next);
+          renderInkLayer();
+        }
+      }, { passive: false });
+
+      const finishStroke = (ev) => {
+        if (state.activePointerId !== ev.pointerId) return;
+        try {
+          if (canvas.hasPointerCapture(ev.pointerId)) {
+            canvas.releasePointerCapture(ev.pointerId);
+          }
+        } catch (_) { /* ignore */ }
+        state.activePointerId = null;
+        state.currentStroke = null;
+      };
+
+      canvas.addEventListener('pointerup', finishStroke);
+      canvas.addEventListener('pointercancel', finishStroke);
+      canvas.addEventListener('pointerleave', (ev) => {
+        if (ev.pointerType === 'mouse' && state.activePointerId === ev.pointerId) {
+          finishStroke(ev);
+        }
+      });
+    }
+
+    function clearCurrentInkOnly() {
+      const strokes = state.attemptsStrokes[state.attemptIndex];
+      if (strokes.length === 0) return;
+      state.lastClearedBackup = strokes.slice();
+      state.attemptsStrokes[state.attemptIndex] = [];
+      renderInkLayer(); // 上層（手書きレイヤー）だけクリア。マス目・点線・お手本は不変。
+      SoundFX.playErase();
+      showToast('けしたよ（もどす で もとに もどせます）', 'info', 1800);
+    }
+
+    function undoLastStroke() {
+      const strokes = state.attemptsStrokes[state.attemptIndex];
+      if (strokes.length === 0 && state.lastClearedBackup) {
+        state.attemptsStrokes[state.attemptIndex] = state.lastClearedBackup;
+        state.lastClearedBackup = null;
+        renderInkLayer();
+        SoundFX.tone(520, 0, 0.08, 'sine', 0.09);
+        return;
+      }
+      if (strokes.length > 0) {
+        strokes.pop();
+        renderInkLayer();
+        SoundFX.tone(440, 0, 0.08, 'sine', 0.08);
+      }
+    }
+
+    /* =========================================================================
+       12. ステップ5：見比べ画面（4回分の描画を一画面に並べて比較）
+       ========================================================================= */
+    function renderCompareScreen() {
+      const item = currentItem();
+      if (!item || state.screen !== 'compare') return;
+
+      els.compareEmoji.textContent = item.emoji;
+      els.compareWord.textContent = item.word;
+      els.btnToggleOverlay.textContent = `👻 おてほんを かさねる: ${state.showCompareOverlay ? 'オン' : 'オフ'}`;
+      els.btnNextQuestion.textContent =
+        state.questionIndex === TOTAL_QUESTIONS - 1 ? 'けっかを みる 🎉' : 'つぎの もんだいへ ▶';
+
+      // 右上の見本ボード
+      const refRect = els.compareRefCanvas.getBoundingClientRect();
+      if (refRect.width > 10 && refRect.height > 10) {
+        const { ctx, w, h } = setupHiDPICanvas(els.compareRefCanvas, refRect.width, refRect.height);
+        drawTwoCellBoard(ctx, w, h, item, {
+          showModel: true,
+          modelColor: '#1E2937',
+          showSmallZoneTint: true,
+          compact: true
+        });
+      }
+
+      // 4つの比較Canvas（正規化ベクターデータから高DPIでくっきり再描画）
+      els.cmpCanvases.forEach((canvas, idx) => {
+        const slot = canvas.parentElement;
+        const slotRect = slot.getBoundingClientRect();
+        if (slotRect.width < 20 || slotRect.height < 20) return;
+
+        // 2 : 1 の比率を保ちながら各スロットに最大フィット
+        const cH = Math.floor(Math.min(slotRect.height - 4, (slotRect.width - 4) / 2));
+        const cW = cH * 2;
+        if (cW < 20 || cH < 10) return;
+
+        const { ctx, w, h } = setupHiDPICanvas(canvas, cW, cH);
+        drawTwoCellBoard(ctx, w, h, item, {
+          showModel: state.showCompareOverlay,
+          modelColor: idx < 2 ? 'rgba(14, 165, 233, 0.28)' : 'rgba(234, 88, 12, 0.26)',
+          showSmallZoneTint: true,
+          compact: true
+        });
+        renderStrokesOnCanvas(ctx, w, h, state.attemptsStrokes[idx]);
+      });
+    }
+
+    /* =========================================================================
+       13. 10問終了：完了画面＆軽量紙吹雪演出
+       ========================================================================= */
+    function enterCompleteScreen() {
+      SpeechManager.stop();
+      showScreen('complete');
+      SoundFX.playComplete();
+
+      els.summaryChips.innerHTML = '';
+      state.questions.forEach((item) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'summary-chip';
+        chip.innerHTML = `<span>${item.pair}</span><small>💮 ${item.emoji}</small>`;
+        chip.addEventListener('click', () => {
+          SoundFX.unlock();
+          SpeechManager.speak(SpeechManager.buildQuestionSpeech(item, 'word'), {
+            rate: (RATE_MAP[state.settings.speechRate] || RATE_MAP.normal).rate
+          });
+        });
+        els.summaryChips.appendChild(chip);
+      });
+
+      startConfetti();
+    }
+
+    function stopConfetti() {
+      if (state.confettiRAF) {
+        cancelAnimationFrame(state.confettiRAF);
+        state.confettiRAF = null;
+      }
+    }
+
+    function startConfetti() {
+      stopConfetti();
+      const canvas = els.confettiCanvas;
+      const rect = canvas.parentElement.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+
+      const { ctx, w, h } = setupHiDPICanvas(canvas, rect.width, rect.height);
+      const colors = ['#FB923C', '#38BDF8', '#34D399', '#FBBF24', '#F472B6', '#A78BFA'];
+      const pieces = Array.from({ length: 56 }, () => ({
+        x: Math.random() * w,
+        y: Math.random() * -h,
+        size: 7 + Math.random() * 7,
+        vx: (Math.random() - 0.5) * 1.4,
+        vy: 1.8 + Math.random() * 2.2,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 0.14,
+        color: colors[Math.floor(Math.random() * colors.length)]
+      }));
+
+      const tick = () => {
+        ctx.clearRect(0, 0, w, h);
+        for (const p of pieces) {
+          p.x += p.vx;
+          p.y += p.vy;
+          p.rot += p.vrot;
+          if (p.y > h + 20) {
+            p.y = -16;
+            p.x = Math.random() * w;
+          }
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size * 0.55);
+          ctx.restore();
+        }
+        state.confettiRAF = requestAnimationFrame(tick);
+      };
+      tick();
+    }
+
+    /* =========================================================================
+       14. イベントリスナー登録・リサイズ監視
+       ========================================================================= */
+    function bindEvents() {
+      // スタートボタン（音声再生の自動再生ブロックを確実に解除）
+      els.btnStart.addEventListener('click', () => {
+        startNewSet();
+      });
+
+      // ヘッダー操作
+      els.btnHome.addEventListener('click', () => {
+        SoundFX.unlock();
+        els.homeModal.classList.add('is-visible');
+      });
+      els.btnModalCancel.addEventListener('click', () => {
+        els.homeModal.classList.remove('is-visible');
+      });
+      els.btnModalConfirm.addEventListener('click', () => {
+        els.homeModal.classList.remove('is-visible');
+        SpeechManager.stop();
+        showScreen('start');
+      });
+
+      els.btnSpeedCycle.addEventListener('click', () => {
+        SoundFX.unlock();
+        const idx = RATE_ORDER.indexOf(state.settings.speechRate);
+        const next = RATE_ORDER[(idx + 1) % RATE_ORDER.length];
+        state.settings.speechRate = next;
+        document.querySelectorAll('.pill-toggle[data-setting="speechRate"]').forEach((b) => {
+          b.classList.toggle('is-active', b.dataset.value === next);
+        });
+        updateSpeedButtonLabel();
+        showToast(`はやさ: ${RATE_MAP[next].label}`, 'info', 1300);
+      });
+
+      els.btnSfxToggle.addEventListener('click', () => {
+        SoundFX.enabled = !SoundFX.enabled;
+        els.btnSfxToggle.textContent = SoundFX.enabled ? '🔔' : '🔕';
+        showToast(SoundFX.enabled ? 'こうかおん: オン' : 'こうかおん: オフ', 'info', 1200);
+      });
+
+      // カルタ画面
+      els.btnReplayAudio.addEventListener('click', () => {
+        SoundFX.unlock();
+        playCurrentQuestionAudio();
+      });
+      els.btnHint.addEventListener('click', showHint);
+      els.btnGoWrite.addEventListener('click', () => {
+        SoundFX.playStep();
+        SpeechManager.stop();
+        els.correctOverlay.classList.remove('is-visible');
+        enterWritingStep(0);
+      });
+
+      // 書き込み画面
+      els.btnWriteAudio.addEventListener('click', () => {
+        SoundFX.unlock();
+        const item = currentItem();
+        if (item) {
+          SpeechManager.speak(SpeechManager.buildQuestionSpeech(item, state.settings.speechStyle), {
+            rate: (RATE_MAP[state.settings.speechRate] || RATE_MAP.normal).rate
+          });
+        }
+      });
+
+      els.btnPeekModel.addEventListener('click', () => {
+        SoundFX.unlock();
+        state.peekActive = !state.peekActive;
+        els.btnPeekModel.textContent = state.peekActive ? '🙈 かくす' : '👀 ちらっと みる';
+        renderGuideLayer();
+      });
+
+      document.querySelectorAll('.pen-dot').forEach((dot) => {
+        dot.addEventListener('click', () => {
+          state.penColor = dot.dataset.color;
+          document.querySelectorAll('.pen-dot').forEach((d) => d.classList.remove('is-selected'));
+          dot.classList.add('is-selected');
+          SoundFX.tone(700, 0, 0.05, 'sine', 0.06);
+        });
+      });
+
+      els.btnUndo.addEventListener('click', undoLastStroke);
+      els.btnClear.addEventListener('click', clearCurrentInkOnly);
+
+      els.btnWriteNext.addEventListener('click', () => {
+        SoundFX.unlock();
+        const currentStrokes = state.attemptsStrokes[state.attemptIndex];
+        // 未記入のまま誤タップした場合は1度だけやさしく声をかける（進行不能にはしない）
+        if (currentStrokes.length === 0 && !state.emptyNextWarned) {
+          state.emptyNextWarned = true;
+          showToast('かいてから おしてみよう！（もういちど おすと すすめるよ）', 'info', 2500);
+          return;
+        }
+        SoundFX.playStep();
+        if (state.attemptIndex < 3) {
+          enterWritingStep(state.attemptIndex + 1);
+        } else {
+          showScreen('compare');
+        }
+      });
+
+      // 見比べ画面
+      els.btnCompareAudio.addEventListener('click', () => {
+        SoundFX.unlock();
+        const item = currentItem();
+        if (item) {
+          SpeechManager.speak(SpeechManager.buildQuestionSpeech(item, 'word'), {
+            rate: (RATE_MAP[state.settings.speechRate] || RATE_MAP.normal).rate
+          });
+        }
+      });
+
+      els.btnToggleOverlay.addEventListener('click', () => {
+        SoundFX.unlock();
+        state.showCompareOverlay = !state.showCompareOverlay;
+        renderCompareScreen();
+      });
+
+      document.querySelectorAll('.stamp-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          SoundFX.unlock();
+          SoundFX.tone(880, 0, 0.1, 'triangle', 0.1);
+          document.querySelectorAll('.stamp-btn').forEach((b) => b.classList.remove('is-picked'));
+          btn.classList.add('is-picked');
+        });
+      });
+
+      els.btnNextQuestion.addEventListener('click', () => {
+        SoundFX.unlock();
+        document.querySelectorAll('.stamp-btn').forEach((b) => b.classList.remove('is-picked'));
+        if (state.questionIndex < TOTAL_QUESTIONS - 1) {
+          state.questionIndex += 1;
+          SoundFX.playStep();
+          beginQuestion();
+        } else {
+          enterCompleteScreen();
+        }
+      });
+
+      // 完了画面
+      els.btnPlayAgain.addEventListener('click', startNewSet);
+      els.btnBackToTitle.addEventListener('click', () => {
+        SoundFX.unlock();
+        stopConfetti();
+        showScreen('start');
+      });
+
+      // ウィンドウリサイズ・画面回転時にCanvasをくっきり再描画
+      let resizeTimer = null;
+      const handleResize = () => {
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          if (state.screen === 'writing') {
+            resizeAndRenderWritingBoard();
+            renderSideReferenceCanvas();
+          } else if (state.screen === 'compare') {
+            renderCompareScreen();
+          } else if (state.screen === 'complete') {
+            startConfetti();
+          }
+        }, 60);
+      };
+      window.addEventListener('resize', handleResize);
+      window.addEventListener('orientationchange', handleResize);
+
+      if ('ResizeObserver' in window) {
+        const ro = new ResizeObserver(handleResize);
+        ro.observe(els.boardOuter);
+        ro.observe(els.compareGrid);
+      }
+    }
+
+    /* =========================================================================
+       15. アプリ起動シーケンス
+       ========================================================================= */
+    window.addEventListener('DOMContentLoaded', () => {
+      SpeechManager.init();
+      renderCourseButtons();
+      bindSettingPills();
+      bindDrawingEvents();
+      bindEvents();
+
+      if (!SpeechManager.supported) {
+        els.startVoiceWarning.classList.add('is-visible');
+      }
+
+      // フォント読み込み完了後に計測キャッシュをクリアして描画精度を最大化
+      if (document.fonts && document.fonts.ready) {
+        Promise.race([
+          document.fonts.ready,
+          new Promise((resolve) => setTimeout(resolve, 1500))
+        ]).then(() => {
+          glyphMetricsCache.clear();
+          if (state.screen === 'writing') {
+            renderGuideLayer();
+            renderSideReferenceCanvas();
+          } else if (state.screen === 'compare') {
+            renderCompareScreen();
+          }
+        });
+      }
+    });
+  </script>
+</body>
+</html>
